@@ -4,5 +4,6 @@ language:
   use-client-locale: true
 limits:
   drafts-per-owner: 5
+  points-per-draft: 100
 database:
   busy-timeout-ms: 5000

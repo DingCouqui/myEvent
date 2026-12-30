@@ -2,6 +2,9 @@ package dev.myevent.database;
 
 import dev.myevent.config.Settings;
 import dev.myevent.domain.Draft;
+import dev.myevent.domain.Checkpoint;
+import dev.myevent.domain.Position;
+import dev.myevent.domain.Region;
 import dev.myevent.domain.EventCode;
 import dev.myevent.repository.DraftRepository;
 import org.junit.jupiter.api.AfterEach;
@@ -21,19 +24,19 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DraftRepositoryTest {
-    @TempDir Path dir;
+    @TempDir(cleanup = org.junit.jupiter.api.io.CleanupMode.NEVER) Path dir;
     private final UUID host = UUID.randomUUID();
     private final UUID other = UUID.randomUUID();
     private final EventCode code = new EventCode("0K7M2Q");
 
-    // Windows may briefly retain SQLite sidecars. Leave JUnit's final cleanup check enabled.
+    // Windows may briefly retain SQLite sidecars. Retry the root directory too.
     @AfterEach
     void removeDatabaseFiles() throws Exception {
         for (int attempt = 0; attempt < 20; attempt++) {
             try {
                 List<Path> entries;
                 try (var paths = Files.walk(dir)) {
-                    entries = paths.skip(1).sorted(java.util.Comparator.reverseOrder()).toList();
+                    entries = paths.sorted(java.util.Comparator.reverseOrder()).toList();
                 }
                 for (var file : entries) Files.deleteIfExists(file);
                 return;
@@ -142,9 +145,53 @@ class DraftRepositoryTest {
     }
 
     @Test
+    void migratesV1AndPreservesVersionedPoints() throws Exception {
+        Path file = dir.resolve("migrate.db");
+        try (var db = Database.open(file, 500); var sql = db.createStatement()) {
+            new DraftRepository(db, 5, () -> code).create(host, "Before");
+            sql.executeUpdate("DROP TABLE checkpoints");
+            sql.executeUpdate("PRAGMA user_version = 1");
+        }
+        UUID world = UUID.randomUUID();
+        var center = new Position(-2, 64, 0);
+        var point = new Checkpoint("Tower", Region.sphere(world, center, 2));
+        try (var db = Database.open(file, 500)) {
+            var repo = new DraftRepository(db, 5, () -> new EventCode("123456"));
+            assertEquals("Before", repo.snapshot(host, code).draft().name());
+            assertThrows(DraftRepository.MissingDraft.class, () -> repo.addPoint(other, code, point, 100));
+            assertEquals(2, repo.addPoint(host, code, point, 100).version());
+            assertThrows(DraftRepository.PointError.class, () -> repo.addPoint(host, code, point, 100));
+            assertThrows(DraftRepository.PointError.class, () -> repo.addPoint(host, code,
+                    new Checkpoint("Collision", Region.blocks(world, center, center)), 100));
+            assertThrows(DraftRepository.PointError.class, () -> repo.addPoint(host, code,
+                    new Checkpoint("Other", Region.sphere(UUID.randomUUID(), center, 1)), 100));
+            assertThrows(DraftRepository.PointError.class, () -> repo.addPoint(host, code,
+                    new Checkpoint("Extra", Region.sphere(world, new Position(25, 2, 0), 1)), 1));
+            assertEquals(3, repo.rename(host, code, "After").version());
+            var copy = repo.copy(host, code).orElseThrow();
+            assertEquals(List.of(point), repo.snapshot(host, copy.code()).points());
+            assertThrows(DraftRepository.MissingDraft.class, () -> repo.removePoint(other, code, "Tower"));
+            assertEquals(4, repo.removePoint(host, code, "Tower").version());
+            assertTrue(repo.snapshot(host, code).points().isEmpty());
+        }
+        try (var db = Database.open(file, 500); var sql = db.createStatement()) {
+            var repo = new DraftRepository(db, 5, EventCode::random);
+            assertEquals(List.of(point), repo.snapshot(host, new EventCode("123456")).points());
+            try (var row = sql.executeQuery("SELECT count(*) FROM checkpoints")) {
+                assertTrue(row.next());
+                assertEquals(3, row.getInt(1));
+            }
+            try (var row = sql.executeQuery("PRAGMA user_version")) {
+                assertTrue(row.next());
+                assertEquals(2, row.getInt(1));
+            }
+        }
+    }
+
+    @Test
     void workerDrainsAndPersistsPendingOperations() throws Exception {
         Path file = dir.resolve("db/events.db");
-        var settings = new Settings(1, 500, "zh_CN", true);
+        var settings = new Settings(1, 500, "zh_CN", true, 100);
         try (var worker = new DraftWorker(file, settings)) {
             worker.ready().get(5, TimeUnit.SECONDS);
             assertEquals("myEvent-database", worker.submit(repo -> Thread.currentThread().getName()).get());

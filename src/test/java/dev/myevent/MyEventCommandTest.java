@@ -1,8 +1,24 @@
 package dev.myevent;
 
 import dev.myevent.config.Settings;
+import dev.myevent.domain.Checkpoint;
+import dev.myevent.domain.Position;
+import dev.myevent.domain.Region;
+import dev.myevent.domain.Trial;
+import dev.myevent.i18n.Messages;
+import dev.myevent.listener.MovementListener;
+import org.mockbukkit.mockbukkit.entity.HorseMock;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.block.BlockFace;
+import org.bukkit.event.block.Action;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -10,7 +26,9 @@ import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
+import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -68,6 +86,76 @@ class MyEventCommandTest {
         assertTrue(plugin.getCommand("myevent").tabComplete(player, "myevent", new String[]{"c"}).isEmpty());
         player.setLocale(Locale.FRANCE);
         assertTrue(run(player, "help").contains("草稿"));
+    }
+
+    @Test
+    void selectionAndTrialRespectPermissionsCancellationAndTeleportBoundaries() throws Exception {
+        var player = server.addPlayer("Runner");
+        player.setLocale(Locale.US);
+        var world = player.getWorld();
+        String created = "Database starting";
+        for (int i = 0; i < 100 && created.startsWith("Database starting"); i++) {
+            created = run(player, "create Trial");
+            Thread.sleep(10);
+        }
+        String code = created.substring(1, 7);
+        assertTrue(run(player, "point tool").startsWith("Selection on"));
+        var stick = ItemStack.of(Material.STICK);
+        var left = new PlayerInteractEvent(player, Action.LEFT_CLICK_BLOCK, stick,
+                world.getBlockAt(0, 64, 0), BlockFace.UP, EquipmentSlot.HAND);
+        server.getPluginManager().callEvent(left);
+        assertEquals(org.bukkit.event.Event.Result.DENY, left.useInteractedBlock());
+        assertNotNull(player.nextComponentMessage());
+        assertTrue(run(player, "point sphere " + code + " NaN Start").startsWith("Radius"));
+        assertTrue(run(player, "point sphere " + code + " 1 Start").contains("v2"));
+        assertTrue(run(player, "point list " + code).contains("Start"));
+        assertTrue(run(player, "point test " + code + " strict").contains("Strict trial"));
+        var outside = new Location(world, -3, 64.5, 0.5);
+        var inside = new Location(world, 0.5, 64.5, 0.5);
+        var cancelled = new PlayerMoveEvent(player, outside, inside);
+        cancelled.setCancelled(true);
+        var aborted = new PlayerTeleportEvent(player, outside, inside, PlayerTeleportEvent.TeleportCause.COMMAND);
+        aborted.setCancelled(true);
+        var events = server.getPluginManager();
+        events.callEvent(cancelled);
+        events.callEvent(aborted);
+        events.callEvent(new PlayerMoveEvent(player, outside, outside.clone().setDirection(new org.bukkit.util.Vector(1, 0, 0))));
+        assertNull(player.nextComponentMessage());
+        events.callEvent(new PlayerTeleportEvent(player, outside, inside, PlayerTeleportEvent.TeleportCause.COMMAND));
+        assertTrue(PlainTextComponentSerializer.plainText().serialize(player.nextComponentMessage()).contains("COMMAND"));
+        events.callEvent(new PlayerMoveEvent(player, inside, outside));
+        assertNull(player.nextComponentMessage());
+        events.callEvent(new PlayerMoveEvent(player, outside, inside));
+        assertTrue(PlainTextComponentSerializer.plainText().serialize(player.nextComponentMessage()).contains("Start"));
+        events.callEvent(new PlayerMoveEvent(player, outside, inside));
+        assertNull(player.nextComponentMessage());
+        assertTrue(run(player, "point stop").contains("Completed 1"));
+        assertTrue(run(player, "point remove " + code + " Start").contains("v3"));
+        player.addAttachment(plugin, "myevent.edit", false);
+        assertTrue(run(player, "point tool").contains("permission"));
+    }
+
+    @Test
+    void mountedPlayerMovementUsesSettledPassengerPositionOnce() {
+        var player = server.addPlayer("Rider");
+        var horse = new HorseMock(server, UUID.randomUUID());
+        var world = player.getWorld();
+        var from = new Location(world, -3, 65, 0);
+        var to = new Location(world, 3, 65, 0);
+        player.setLocation(from);
+        horse.setLocation(from);
+        assertTrue(horse.addPassenger(player));
+        assertTrue(player.isInsideVehicle());
+        var listener = new MovementListener(plugin, new Messages(Settings.read(plugin.getConfig())));
+        var trial = new Trial(List.of(new Checkpoint("Gate",
+                Region.sphere(world.getUID(), new Position(0, 65, 0), 0.5))), false);
+        listener.start(player, trial);
+        listener.move(new PlayerMoveEvent(player, from, to));
+        listener.move(new PlayerMoveEvent(player, from, to));
+        assertEquals(0, trial.count());
+        player.setLocation(to);
+        server.getScheduler().performOneTick();
+        assertEquals(1, trial.count());
     }
 
     @Test

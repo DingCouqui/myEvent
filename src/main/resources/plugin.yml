@@ -15,5 +15,5 @@ permissions:
     description: Create and copy your own drafts
     default: true
   myevent.edit:
-    description: Rename and delete your own drafts
+    description: Edit your own drafts, select checkpoints and run private trials
     default: true

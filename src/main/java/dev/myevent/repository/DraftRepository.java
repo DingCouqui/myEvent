@@ -1,6 +1,7 @@
 package dev.myevent.repository;
 
 import dev.myevent.database.Database;
+import dev.myevent.domain.Checkpoint;
 import dev.myevent.domain.Draft;
 import dev.myevent.domain.EventCode;
 
@@ -22,11 +23,13 @@ public final class DraftRepository {
             WHERE e.owner_uuid = ? AND e.state = 'DRAFT' AND e.deleted_at IS NULL
             """;
     private final Connection db;
+    private final CheckpointStore checkpoints;
     private final int limit;
     private final Supplier<EventCode> codes;
 
     public DraftRepository(Connection db, int limit, Supplier<EventCode> codes) {
         this.db = db;
+        this.checkpoints = new CheckpointStore(db);
         this.limit = limit;
         this.codes = codes;
     }
@@ -59,14 +62,17 @@ public final class DraftRepository {
     /** Empty only when the owner has reached the configured limit. */
     public Optional<Draft> create(UUID owner, String name) throws SQLException {
         String title = Draft.validateName(name);
-        return Database.transaction(db, () -> insert(owner, title));
+        return Database.transaction(db, () -> insert(owner, title, List.of()));
     }
 
     public Optional<Draft> copy(UUID owner, EventCode code) throws SQLException, MissingDraft {
-        return Database.transaction(db, () -> insert(owner, find(owner, code).orElseThrow(MissingDraft::new).name()));
+        return Database.transaction(db, () -> {
+            Draft source = find(owner, code).orElseThrow(MissingDraft::new);
+            return insert(owner, source.name(), checkpoints.load(source));
+        });
     }
 
-    private Optional<Draft> insert(UUID owner, String name) throws SQLException {
+    private Optional<Draft> insert(UUID owner, String name, List<Checkpoint> points) throws SQLException {
         try (var count = db.prepareStatement("SELECT count(*) FROM events WHERE owner_uuid=? AND state='DRAFT' AND deleted_at IS NULL")) {
             count.setString(1, owner.toString());
             try (var row = count.executeQuery()) {
@@ -86,7 +92,7 @@ public final class DraftRepository {
                 EventCode code = codes.get();
                 add.setString(3, code.value());
                 if (add.executeUpdate() == 1) {
-                    return Optional.of(append(new Draft(id, owner, code, 1, name)));
+                    return Optional.of(append(new Draft(id, owner, code, 1, name), points));
                 }
             }
         }
@@ -98,7 +104,7 @@ public final class DraftRepository {
         return Database.transaction(db, () -> {
             Draft old = find(owner, code).orElseThrow(MissingDraft::new);
             if (old.name().equals(title)) return old;
-            return append(new Draft(old.id(), owner, code, old.version() + 1, title));
+            return append(new Draft(old.id(), owner, code, old.version() + 1, title), checkpoints.load(old));
         });
     }
 
@@ -115,7 +121,46 @@ public final class DraftRepository {
         }
     }
 
-    private Draft append(Draft draft) throws SQLException {
+    public record Snapshot(Draft draft, List<Checkpoint> points) {}
+
+    public Snapshot snapshot(UUID owner, EventCode code) throws SQLException {
+        Draft draft = find(owner, code).orElseThrow(MissingDraft::new);
+        return new Snapshot(draft, checkpoints.load(draft));
+    }
+
+    public Draft addPoint(UUID owner, EventCode code, Checkpoint point, int maximum) throws SQLException {
+        return Database.transaction(db, () -> {
+            Snapshot current = snapshot(owner, code);
+            if (current.points().size() >= maximum) throw new PointError("pointLimit");
+            for (var other : current.points()) {
+                if (other.name().equals(point.name())) throw new PointError("duplicatePoint");
+                if (!other.region().world().equals(point.region().world())) throw new PointError("differentWorld");
+                if (other.region().overlaps(point.region())) throw new PointError("overlap");
+            }
+            var points = new ArrayList<>(current.points());
+            points.add(point);
+            return revise(current.draft(), points);
+        });
+    }
+
+    public Draft removePoint(UUID owner, EventCode code, String name) throws SQLException {
+        return Database.transaction(db, () -> {
+            Snapshot current = snapshot(owner, code);
+            var points = new ArrayList<>(current.points());
+            if (!points.removeIf(point -> point.name().equals(name))) throw new PointError("missingPoint");
+            return revise(current.draft(), points);
+        });
+    }
+
+    private Draft revise(Draft old, List<Checkpoint> points) throws SQLException {
+        return append(new Draft(old.id(), old.owner(), old.code(), old.version() + 1, old.name()), points);
+    }
+
+    public static final class PointError extends RuntimeException {
+        public PointError(String key) { super(key); }
+    }
+
+    private Draft append(Draft draft, List<Checkpoint> points) throws SQLException {
         try (var insert = db.prepareStatement("""
                 INSERT INTO event_versions(event_id, version, name, created_at) VALUES(?,?,?,?)
                 """)) {
@@ -125,6 +170,7 @@ public final class DraftRepository {
             insert.setLong(4, System.currentTimeMillis());
             insert.executeUpdate();
         }
+        checkpoints.save(draft, points);
         return draft;
     }
 

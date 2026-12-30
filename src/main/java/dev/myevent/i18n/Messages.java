@@ -47,6 +47,14 @@ public final class Messages {
         return settings.locale().equals("en_US") ? english : chinese;
     }
 
+    public void send(CommandSender sender, String key) {
+        send(sender, key, Map.of());
+    }
+
+    public void send(CommandSender sender, String key, Map<String, String> args) {
+        sender.sendMessage(net.kyori.adventure.text.Component.text(render(forSender(sender), key, args)));
+    }
+
     public static String render(Properties messages, String key, Map<String, String> args) {
         return TOKEN.matcher(messages.getProperty(key)).replaceAll(match ->
                 Matcher.quoteReplacement(args.get(match.group(1))));

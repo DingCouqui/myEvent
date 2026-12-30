@@ -1,6 +1,9 @@
 package dev.myevent;
 
 import dev.myevent.command.EventCommand;
+import dev.myevent.command.PointCommand;
+import dev.myevent.listener.MovementListener;
+import dev.myevent.listener.SelectionTool;
 import dev.myevent.config.Settings;
 import dev.myevent.database.DraftWorker;
 import dev.myevent.i18n.Messages;
@@ -24,12 +27,17 @@ public class MyEventPlugin extends JavaPlugin {
             var command = Objects.requireNonNull(getCommand("myevent"));
             var file = getDataFolder().toPath().resolve("data/myevent.db");
             worker = new DraftWorker(file, settings);
-            command.setExecutor(new EventCommand(this, worker, messages));
+            var tool = new SelectionTool(messages);
+            var movement = new MovementListener(this, messages);
+            getServer().getPluginManager().registerEvents(tool, this);
+            getServer().getPluginManager().registerEvents(movement, this);
+            var points = new PointCommand(this, worker, messages, tool, movement, settings.maxPoints());
+            command.setExecutor(new EventCommand(this, worker, messages, points));
             worker.ready().whenComplete((ignored, error) -> onServer(() -> {
                 if (error != null) {
                     disable(error);
                 } else {
-                    getLogger().info("SQLite ready: schemaVersion=1, file=" + file);
+                    getLogger().info("SQLite ready: schemaVersion=2, file=" + file);
                 }
             }));
         } catch (RuntimeException error) {

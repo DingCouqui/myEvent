@@ -24,21 +24,23 @@ import java.util.logging.Level;
 import static dev.myevent.i18n.Messages.render;
 
 public final class EventCommand implements TabExecutor {
-    private static final List<String> ACTIONS = List.of("help", "create", "list", "info", "copy", "rename", "delete");
+    private static final List<String> ACTIONS = List.of("help", "create", "list", "info", "copy", "rename", "delete", "point");
     private final MyEventPlugin plugin;
     private final DraftWorker worker;
     private final Messages messages;
+    private final PointCommand points;
 
-    public EventCommand(MyEventPlugin plugin, DraftWorker worker, Messages messages) {
+    public EventCommand(MyEventPlugin plugin, DraftWorker worker, Messages messages, PointCommand points) {
         this.plugin = plugin;
         this.worker = worker;
         this.messages = messages;
+        this.points = points;
     }
 
     private static String permission(String action) {
         return switch (action) {
             case "create", "copy" -> "myevent.create";
-            case "rename", "delete" -> "myevent.edit";
+            case "rename", "delete", "point" -> "myevent.edit";
             default -> "myevent.view";
         };
     }
@@ -53,6 +55,8 @@ public final class EventCommand implements TabExecutor {
             send(sender, lang, "help");
         } else if (!(sender instanceof Player player)) {
             send(sender, lang, "player");
+        } else if (action.equals("point")) {
+            points.execute(player, args);
         } else {
             execute(player, action, args, lang);
         }
@@ -150,6 +154,9 @@ public final class EventCommand implements TabExecutor {
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String label, String[] args) {
+        if (args.length == 2 && args[0].equalsIgnoreCase("point") && sender.hasPermission("myevent.edit")) {
+            return PointCommand.ACTIONS.stream().filter(it -> it.startsWith(args[1].toLowerCase(Locale.ROOT))).toList();
+        }
         if (args.length != 1) return List.of();
         String prefix = args[0].toLowerCase(Locale.ROOT);
         return ACTIONS.stream().filter(action -> action.startsWith(prefix))
