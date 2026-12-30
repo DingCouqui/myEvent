@@ -8,6 +8,10 @@ import dev.myevent.domain.EventCode;
 import dev.myevent.domain.Position;
 import dev.myevent.domain.Region;
 import dev.myevent.domain.Trial;
+import dev.myevent.domain.collection.Assignment;
+import dev.myevent.domain.collection.AssignmentPlan;
+import dev.myevent.domain.collection.Layout;
+import dev.myevent.domain.collection.TargetPool;
 import dev.myevent.i18n.Messages;
 import dev.myevent.listener.MovementListener;
 import dev.myevent.listener.SelectionTool;
@@ -20,6 +24,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 
@@ -61,7 +66,7 @@ public final class PointCommand {
         boolean valid = switch (action) {
             case "box", "remove" -> args.length >= 4;
             case "sphere" -> args.length >= 5;
-            case "test" -> args.length == 3 || (args.length == 4 && args[3].equalsIgnoreCase("strict"));
+            case "test" -> args.length >= 3 && args.length <= 7;
             case "list" -> args.length == 3;
             default -> false;
         };
@@ -77,23 +82,26 @@ public final class PointCommand {
             messages.send(player, "invalidCode");
             return;
         }
-        if (action.equals("test") || action.equals("list")) {
-            boolean test = action.equals("test");
+        if (action.equals("test")) {
+            TrialOptions options;
+            try {
+                options = TrialOptions.parse(args);
+            } catch (IllegalArgumentException invalid) {
+                messages.send(player, "trialUsage");
+                return;
+            }
             Object token = new Object();
-            if (test) pending.put(owner, token);
+            pending.put(owner, token);
             submit(player, repo -> repo.snapshot(owner, code), snapshot -> {
-                if (test && !pending.remove(owner, token)) return;
-                if (snapshot.points().isEmpty()) {
-                    messages.send(player, "noPoints");
-                } else if (test) {
-                    boolean strict = args.length == 4;
-                    movement.start(player, new Trial(snapshot.points(), strict));
-                    messages.send(player, strict ? "strictTrial" : "trial", Map.of("code", code.value(),
-                            "version", "" + snapshot.draft().version(), "count", "" + snapshot.points().size()));
-                } else {
-                    snapshot.points().forEach(point -> describe(player, point));
-                }
-            }, test ? token : null);
+                if (pending.remove(owner, token)) startTrial(player, snapshot, options);
+            }, token);
+            return;
+        }
+        if (action.equals("list")) {
+            submit(player, repo -> repo.snapshot(owner, code), snapshot -> {
+                if (snapshot.points().isEmpty()) messages.send(player, "noPoints");
+                else snapshot.points().forEach(point -> describe(player, point));
+            }, null);
             return;
         }
 
@@ -124,6 +132,46 @@ public final class PointCommand {
         }
         var point = new Checkpoint(name, region);
         submit(player, repo -> repo.addPoint(owner, code, point, limit), updated, null);
+    }
+
+    private void startTrial(Player player, DraftRepository.Snapshot snapshot, TrialOptions options) {
+        var pool = TargetPool.collect(snapshot.points(), Checkpoint::name, options::accepts);
+        int available = pool.ids().size();
+        int required = options.layout().map(Layout::size).orElse(available);
+        if (available < required) {
+            messages.send(player, "insufficientPoints", Map.of("available", "" + available, "required", "" + required));
+            return;
+        }
+        if (available == 0) {
+            messages.send(player, "noPoints");
+            return;
+        }
+
+        Assignment<String> assignment;
+        if (options.layout().isPresent()) {
+            var random = ThreadLocalRandom.current();
+            var plan = AssignmentPlan.standard(options.layout().get());
+            assignment = plan.prepare(pool, random).newAssignment(random);
+        } else {
+            assignment = new Assignment<>(Layout.list(available), pool.ids());
+        }
+        var selected = snapshot.points().stream()
+                .filter(point -> assignment.positionOf(point.name()).isPresent()).toList();
+        movement.start(player, new Trial(selected, options.strict()));
+        messages.send(player, options.strict() ? "strictTrial" : "trial", Map.of(
+                "code", snapshot.draft().code().value(), "version", "" + snapshot.draft().version(),
+                "count", "" + assignment.ids().size()));
+        if (options.layout().isPresent()) showAssignment(player, assignment);
+    }
+
+    private void showAssignment(Player player, Assignment<String> assignment) {
+        var layout = assignment.layout();
+        for (int row = 1; row <= layout.rows(); row++) {
+            int first = layout.position(row, 1);
+            int last = layout.position(row, layout.columns());
+            String names = String.join(" | ", assignment.ids().subList(first - 1, last));
+            messages.send(player, "assignmentRow", Map.of("row", "" + row, "targets", names));
+        }
     }
 
     private void describe(Player player, Checkpoint point) {

@@ -136,6 +136,53 @@ class MyEventCommandTest {
     }
 
     @Test
+    void filteredTrialOnlyCountsAssignedCheckpointsAndSurvivesRejectedRequests() throws Exception {
+        var player = server.addPlayer("Planner");
+        player.setLocale(Locale.US);
+        String created = "Database starting";
+        for (int i = 0; i < 100 && created.startsWith("Database starting"); i++) {
+            created = run(player, "create Collection");
+            Thread.sleep(10);
+        }
+        String code = created.substring(1, 7);
+        var world = player.getWorld();
+        assertTrue(run(player, "point tool").startsWith("Selection on"));
+        select(player, 0, Action.LEFT_CLICK_BLOCK);
+        assertTrue(run(player, "point sphere " + code + " 1 Center").contains("v2"));
+        select(player, 5, Action.LEFT_CLICK_BLOCK);
+        select(player, 6, Action.RIGHT_CLICK_BLOCK);
+        assertTrue(run(player, "point box " + code + " Gate").contains("v3"));
+
+        String test = "point test " + code;
+        assertTrue(run(player, test + " list 1 box strict").contains("Strict trial"));
+        assertEquals("1 · Gate", PlainTextComponentSerializer.plainText().serialize(player.nextComponentMessage()));
+        assertTrue(run(player, test + " grid sphere").contains("only 1"));
+        assertTrue(run(player, test + " list 3").contains("only 2"));
+        for (var invalid : List.of("list", "list 0", "list -1", "list 999999999999",
+                "grid 2", "list 1 box extra", "unknown", "strict strict")) {
+            assertTrue(run(player, test + " " + invalid).contains("positive count"), invalid);
+        }
+        var start = new Location(world, -2, 64.5, 0.5);
+        var middle = new Location(world, 3, 64.5, 0.5);
+        var end = new Location(world, 9, 64.5, 0.5);
+        server.getPluginManager().callEvent(new PlayerMoveEvent(player, start, middle));
+        assertNull(player.nextComponentMessage());
+        server.getPluginManager().callEvent(new PlayerMoveEvent(player, middle, end));
+        assertTrue(PlainTextComponentSerializer.plainText().serialize(player.nextComponentMessage()).contains("Gate"));
+        assertTrue(run(player, "point stop").contains("Completed 1"));
+        assertTrue(run(player, test + " sphere").contains("1 checkpoints"));
+        assertTrue(run(player, "point stop").contains("Completed 0"));
+        assertTrue(run(player, test).contains("2 checkpoints"));
+    }
+
+    private void select(PlayerMock player, int x, Action action) {
+        var event = new PlayerInteractEvent(player, action, ItemStack.of(Material.STICK),
+                player.getWorld().getBlockAt(x, 64, 0), BlockFace.UP, EquipmentSlot.HAND);
+        server.getPluginManager().callEvent(event);
+        assertNotNull(player.nextComponentMessage());
+    }
+
+    @Test
     void mountedPlayerMovementUsesSettledPassengerPositionOnce() {
         var player = server.addPlayer("Rider");
         var horse = new HorseMock(server, UUID.randomUUID());
