@@ -149,7 +149,8 @@ class DraftRepositoryTest {
         Path file = dir.resolve("migrate.db");
         try (var db = Database.open(file, 500); var sql = db.createStatement()) {
             new DraftRepository(db, 5, () -> code).create(host, "Before");
-            sql.executeUpdate("DROP TABLE checkpoints");
+            for (String table : List.of("assignments", "participants", "invitations", "run_targets",
+                    "run_history", "runs", "checkpoints")) sql.executeUpdate("DROP TABLE " + table);
             sql.executeUpdate("PRAGMA user_version = 1");
         }
         UUID world = UUID.randomUUID();
@@ -183,7 +184,7 @@ class DraftRepositoryTest {
             }
             try (var row = sql.executeQuery("PRAGMA user_version")) {
                 assertTrue(row.next());
-                assertEquals(2, row.getInt(1));
+                assertEquals(3, row.getInt(1));
             }
         }
     }
@@ -191,7 +192,7 @@ class DraftRepositoryTest {
     @Test
     void workerDrainsAndPersistsPendingOperations() throws Exception {
         Path file = dir.resolve("db/events.db");
-        var settings = new Settings(1, 500, "zh_CN", true, 100);
+        var settings = new Settings(1, 500, "zh_CN", true, 100, 1);
         try (var worker = new DraftWorker(file, settings)) {
             worker.ready().get(5, TimeUnit.SECONDS);
             assertEquals("myEvent-database", worker.submit(repo -> Thread.currentThread().getName()).get());

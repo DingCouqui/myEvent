@@ -2,6 +2,8 @@ package dev.myevent;
 
 import dev.myevent.command.EventCommand;
 import dev.myevent.command.PointCommand;
+import dev.myevent.command.RunCommand;
+import dev.myevent.listener.RunTracker;
 import dev.myevent.listener.MovementListener;
 import dev.myevent.listener.SelectionTool;
 import dev.myevent.config.Settings;
@@ -32,12 +34,17 @@ public class MyEventPlugin extends JavaPlugin {
             getServer().getPluginManager().registerEvents(tool, this);
             getServer().getPluginManager().registerEvents(movement, this);
             var points = new PointCommand(this, worker, messages, tool, movement, settings.maxPoints());
-            command.setExecutor(new EventCommand(this, worker, messages, points));
+            var tracker = new RunTracker(this, worker, movement, messages);
+            var runs = new RunCommand(this, worker, messages, tracker);
+            getServer().getPluginManager().registerEvents(tracker, this);
+            getServer().getPluginManager().registerEvents(runs, this);
+            command.setExecutor(new EventCommand(this, worker, messages, points, runs));
             worker.ready().whenComplete((ignored, error) -> onServer(() -> {
                 if (error != null) {
                     disable(error);
                 } else {
-                    getLogger().info("SQLite ready: schemaVersion=2, file=" + file);
+                    tracker.ready();
+                    getLogger().info("SQLite ready: schemaVersion=3, file=" + file);
                 }
             }));
         } catch (RuntimeException error) {

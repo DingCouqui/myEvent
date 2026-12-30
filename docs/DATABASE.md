@@ -4,17 +4,34 @@
 
 ## 迁移与数据
 
-[Database.java](../src/main/java/dev/myevent/database/Database.java) 在事务中用 `PRAGMA user_version` 管理版本。版本 0 创建表、索引并升至 1，版本 1 校验旧列后追加 checkpoints 并升至 2，版本 2 启动时复核必需列。整个升级在同一事务完成，M0 草稿初始地点列表为空。未知版本或迁移失败时关闭连接并禁用插件。后续变更应添加新版本，禁止直接清空旧库。
+[Database.java](../src/main/java/dev/myevent/database/Database.java) 在事务中用 `PRAGMA user_version` 管理版本。版本 0 创建表、索引并升至 1，版本 1 校验旧列后追加 checkpoints 并升至 2，版本 2 追加 [V3 场次表](../src/main/java/dev/myevent/database/RunSchema.java)和索引。版本 3 启动时复核必需列。整个升级在同一事务完成，M0 草稿初始地点列表为空。未知版本或迁移失败时关闭连接并禁用插件。后续变更应添加新版本，禁止直接清空旧库。
 
 | 表 | 约束与用途 |
 | --- | --- |
-| events | id 为内部 UUID，owner_uuid 标记主持人。code 全表唯一且限规范六字符。截至 M1 只写 DRAFT。deleted_at 非空的草稿对业务不可见但保留编号 |
-| event_versions | 复合主键 (event_id, version)，外键指向活动，每版保存名称与时间。读取最大版本。发布与场次快照留待 M3 |
+| events | id 为内部 UUID，owner_uuid 标记主持人。code 全表唯一且限规范六字符。可编辑草稿保持 DRAFT，正式状态由 runs 管理。deleted_at 非空的草稿对业务不可见但保留编号 |
+| event_versions | 复合主键 (event_id, version)，外键指向活动，每版保存名称与时间。草稿读取最大版本，场次精确引用发布版本 |
 | checkpoints | V2 新增。主键 (event_id, version, name)，外键引用 event_versions。保存世界 UUID、两组三维坐标和半径。球形两点均为球心，半径为正。长方体以最小角和最大边界表示，半径为 0 |
 
-地点由 [CheckpointStore](../src/main/java/dev/myevent/repository/CheckpointStore.java) 批量保存。增加或移除地点都会生成完整的新版本，和版本行同事务提交。改名继承地点，复制草稿将当前地点写入新活动的 v1。旧版本不受后续编辑影响。选择状态、试跑命中与传送违规均为临时数据，不创建场次或成绩。
+地点由 [CheckpointStore](../src/main/java/dev/myevent/repository/CheckpointStore.java) 批量保存。增加或移除地点都会生成完整的新版本，和版本行同事务提交。改名继承地点，复制草稿将当前地点写入新活动的 v1。旧版本不受后续编辑影响。选择状态、试跑命中与试跑传送违规均为临时数据，不创建场次或成绩。
 
 [DraftRepository.java](../src/main/java/dev/myevent/repository/DraftRepository.java) 在同一 IMMEDIATE 事务内检查草稿上限，插入活动并写入 v1。只对编号冲突重试，最多 10 次。复制需要源草稿归属校验，使用全新 ID 与编号。改名时只追加有变化的新版本。删除只允许主持人操作未删除的草稿，保留版本历史，不再占用草稿额度。
+
+## V3 场次与报名
+
+| 表 | 约束与用途 |
+| --- | --- |
+| runs | 数字 ID 独立于活动编号。外键引用 (event_id,version)，保存发布时主持人名称、布局、分配模式、筛选、传送策略、报名规则、容量和两类时限。部分唯一索引限制同一活动最多一个 PUBLISHED、RUNNING 或 PAUSED 场次 |
+| run_targets | 按场次保存有序目标 ID。共享模式写入实际共享结果，独立抽取写入完整过滤候选集。目标在本场唯一 |
+| invitations | 按场次与受邀玩家 UUID 去重，复办不继承 |
+| participants | 以场次、玩家 UUID 为主键，记录报名时间、个人开始时的场次有效毫秒数和首次违规。未开始时 started_ms 为空 |
+| assignments | 每场每人每位置唯一，同一目标不得重复出现，引用参赛记录和本场目标。首次有效打卡把 reached_ms 从空更新为场次有效毫秒数 |
+| run_history | 发布、状态切换、关闭报名、到期和异常恢复记录。保存操作时的系统时间与有效耗时。异常恢复另存上次检查点系统时间 |
+
+[RunRepository](../src/main/java/dev/myevent/repository/RunRepository.java) 同事务验证主持人、草稿版本、地点、布局和当前场次，保存场次与共享结果。草稿版本只追加，正在举办时可编辑但不能删除。开赛检查主持人进行中和暂停场次数。取消和完成后保留历史，复办写入新行。
+
+[Participation](../src/main/java/dev/myevent/repository/Participation.java) 在确认事务里重查当前场次、邀请、报名窗口、容量及已有记录，写入报名与个人有序 ID。重连按位置顺序读取，既不重新抽取也不重新洗牌。只有个人开始后才对玩家返回目标。打卡和违规另验场次 ID、状态代次、个人开始时间和时限，同一事务同步检查点。
+
+[RunClock](../src/main/java/dev/myevent/repository/RunClock.java) 用 elapsed_ms 保存累计有效时间，anchor_ms 仅对当前进程的单调时钟有效。运行中每 100 个服务器刻提交检查点，开始、打卡、违规、切换状态和正常停服也会保存时间。停服或暂停清空锚点，重启仅为 RUNNING 场次建立新的锚点。停服前未清空的运行锚点触发 UNCLEAN_RECOVERY 记录和警告。恢复时不补算最后检查点之后的时间，服务器延迟和队列积压会放大误差，不能把检查周期当作误差上限。
 
 ## 备份和恢复
 

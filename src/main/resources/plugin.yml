@@ -5,7 +5,7 @@ api-version: '26.4'
 description: Player-created activities for Paper.
 commands:
   myevent:
-    description: Manage your activity drafts
+    description: Manage drafts and participate in activities
     usage: /myevent help
 permissions:
   myevent.view:
@@ -16,4 +16,10 @@ permissions:
     default: true
   myevent.edit:
     description: Edit your own drafts, select checkpoints and run private trials
+    default: true
+  myevent.manage:
+    description: Publish and manage your own runs
+    default: true
+  myevent.join:
+    description: Join, start and view your own participation
     default: true

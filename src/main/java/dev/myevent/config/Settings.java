@@ -2,7 +2,7 @@ package dev.myevent.config;
 
 import org.bukkit.configuration.file.FileConfiguration;
 
-public record Settings(int maxDrafts, int busyTimeoutMs, String locale, boolean clientLocale, int maxPoints) {
+public record Settings(int maxDrafts, int busyTimeoutMs, String locale, boolean clientLocale, int maxPoints, int maxRuns) {
     public static Settings read(FileConfiguration config) {
         if (!config.isInt("config-version") || config.getInt("config-version") != 1) {
             throw new IllegalArgumentException("Unsupported config-version");
@@ -16,7 +16,8 @@ public record Settings(int maxDrafts, int busyTimeoutMs, String locale, boolean 
         }
         return new Settings(positive(config, "limits.drafts-per-owner"),
                 positive(config, "database.busy-timeout-ms"), locale,
-                config.getBoolean("language.use-client-locale"), positive(config, "limits.points-per-draft"));
+                config.getBoolean("language.use-client-locale"), positive(config, "limits.points-per-draft"),
+                positive(config, "limits.running-per-owner"));
     }
 
     private static int positive(FileConfiguration config, String key) {

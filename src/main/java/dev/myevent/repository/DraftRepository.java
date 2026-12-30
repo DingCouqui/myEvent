@@ -113,6 +113,8 @@ public final class DraftRepository {
         try (var update = db.prepareStatement("""
                 UPDATE events SET deleted_at=? WHERE code=? AND owner_uuid=?
                   AND state='DRAFT' AND deleted_at IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM runs WHERE event_id=events.id
+                                  AND state IN ('PUBLISHED','RUNNING','PAUSED'))
                 """)) {
             update.setLong(1, System.currentTimeMillis());
             update.setString(2, code.value());

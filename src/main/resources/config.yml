@@ -5,5 +5,6 @@ language:
 limits:
   drafts-per-owner: 5
   points-per-draft: 100
+  running-per-owner: 1
 database:
   busy-timeout-ms: 5000

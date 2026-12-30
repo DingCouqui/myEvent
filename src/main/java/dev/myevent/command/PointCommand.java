@@ -23,6 +23,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Consumer;
@@ -161,15 +162,16 @@ public final class PointCommand {
         messages.send(player, options.strict() ? "strictTrial" : "trial", Map.of(
                 "code", snapshot.draft().code().value(), "version", "" + snapshot.draft().version(),
                 "count", "" + assignment.ids().size()));
-        if (options.layout().isPresent()) showAssignment(player, assignment);
+        if (options.layout().isPresent()) showAssignment(messages, player, assignment, Set.of());
     }
 
-    private void showAssignment(Player player, Assignment<String> assignment) {
+    static void showAssignment(Messages messages, Player player, Assignment<String> assignment, Set<String> completed) {
         var layout = assignment.layout();
         for (int row = 1; row <= layout.rows(); row++) {
             int first = layout.position(row, 1);
             int last = layout.position(row, layout.columns());
-            String names = String.join(" | ", assignment.ids().subList(first - 1, last));
+            String names = String.join(" | ", assignment.ids().subList(first - 1, last).stream()
+                    .map(name -> completed.contains(name) ? "✓ " + name : name).toList());
             messages.send(player, "assignmentRow", Map.of("row", "" + row, "targets", names));
         }
     }

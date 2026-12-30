@@ -6,7 +6,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 
-/** A private, transient run of a draft snapshot. No scores or rewards. */
+/** Transient movement detector. Formal progress is committed separately by Participation. */
 public final class Trial {
     private final RegionIndex index;
     private final Set<String> completed = new HashSet<>();
@@ -15,7 +15,11 @@ public final class Trial {
     private int skipped;
 
     public Trial(List<Checkpoint> points, boolean strict) {
-        this.index = new RegionIndex(points);
+        this(new RegionIndex(points), strict);
+    }
+
+    public Trial(RegionIndex index, boolean strict) {
+        this.index = index;
         this.strict = strict;
     }
 

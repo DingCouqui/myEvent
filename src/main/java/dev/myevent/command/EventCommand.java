@@ -29,15 +29,19 @@ public final class EventCommand implements TabExecutor {
     private final DraftWorker worker;
     private final Messages messages;
     private final PointCommand points;
+    private final RunCommand runs;
 
-    public EventCommand(MyEventPlugin plugin, DraftWorker worker, Messages messages, PointCommand points) {
+    public EventCommand(MyEventPlugin plugin, DraftWorker worker, Messages messages, PointCommand points, RunCommand runs) {
         this.plugin = plugin;
         this.worker = worker;
         this.messages = messages;
         this.points = points;
+        this.runs = runs;
     }
 
     private static String permission(String action) {
+        if (RunCommand.MANAGE.contains(action)) return "myevent.manage";
+        if (RunCommand.PLAY.contains(action)) return "myevent.join";
         return switch (action) {
             case "create", "copy" -> "myevent.create";
             case "rename", "delete", "point" -> "myevent.edit";
@@ -51,12 +55,15 @@ public final class EventCommand implements TabExecutor {
         Properties lang = messages.forSender(sender);
         if (!sender.hasPermission(permission(action))) {
             send(sender, lang, "denied");
-        } else if (!ACTIONS.contains(action) || action.equals("help")) {
+        } else if (action.equals("help") || (!ACTIONS.contains(action)
+                && !RunCommand.MANAGE.contains(action) && !RunCommand.PLAY.contains(action))) {
             send(sender, lang, "help");
         } else if (!(sender instanceof Player player)) {
             send(sender, lang, "player");
         } else if (action.equals("point")) {
             points.execute(player, args);
+        } else if (!ACTIONS.contains(action)) {
+            runs.execute(player, action, args);
         } else {
             execute(player, action, args, lang);
         }
@@ -159,7 +166,8 @@ public final class EventCommand implements TabExecutor {
         }
         if (args.length != 1) return List.of();
         String prefix = args[0].toLowerCase(Locale.ROOT);
-        return ACTIONS.stream().filter(action -> action.startsWith(prefix))
+        return java.util.stream.Stream.of(ACTIONS, RunCommand.MANAGE, RunCommand.PLAY)
+                .flatMap(List::stream).filter(action -> action.startsWith(prefix))
                 .filter(action -> sender.hasPermission(permission(action))).toList();
     }
 }

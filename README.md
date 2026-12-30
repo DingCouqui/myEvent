@@ -2,7 +2,7 @@
 
 让普通玩家在 Minecraft Paper 单服里用通用组件自己办活动。目标是从空白活动搭出「任选三处打卡」或随机 5×5 Bingo，玩法名称不参与程序判定。
 
-**当前版本 0.1.0-SNAPSHOT · M2 集合处理与分配。** 支持个人草稿、六位编号、版本、地点选择、移动检测，以及带筛选和随机分配的主持人试跑。尚未开放报名、发布、暂停、成绩和奖励。无需 Vault 或 myVoucher。
+**当前版本 0.1.0-SNAPSHOT · M3 正式场次。** 可发布活动、邀请玩家、确认报名、开始计时、记录打卡、暂停和复办。进度及实际分配可跨重启恢复。尚不判定完赛、排名或发奖。无需 Vault 或 myVoucher。
 
 ## 在测试服试用
 
@@ -13,7 +13,7 @@
 .\gradlew.bat build
 ```
 
-停服后把 `build/libs/myEvent-0.1.0-SNAPSHOT.jar` 放进 `plugins/`。启动后确认出现 `[myEvent] SQLite ready: schemaVersion=2`。以普通玩家身份输入 `/myevent create 主城探索`，记下系统生成的编号。以下以 `0K7M2Q` 为例。
+停服后把 `build/libs/myEvent-0.1.0-SNAPSHOT.jar` 放进 `plugins/`。启动后确认出现 `[myEvent] SQLite ready: schemaVersion=3`。以普通玩家身份输入 `/myevent create 主城探索`，记下系统生成的编号。以下以 `0K7M2Q` 为例。
 
 | 命令 | 行为 | 权限（默认开放） |
 | --- | --- | --- |
@@ -25,7 +25,7 @@
 | `/myevent copy 0K7M2Q` | 复制最新草稿，取得新编号，从 v1 开始 | `myevent.create` |
 | `/myevent delete 0K7M2Q confirm` | 删除自己的草稿并永久保留已用编号 | `myevent.edit` |
 
-名称限 1–40 个纯文本字符。输入编号时忽略大小写，允许分隔连字符及 O/0、I/L/1 混用。知道编号不能查看其他玩家的草稿。正式分享加入将在 M3 实现。
+名称限 1–40 个纯文本字符。输入编号时忽略大小写，允许分隔连字符及 O/0、I/L/1 混用。知道编号不能查看其他玩家的草稿。有当前场次的活动须先取消或结束该场，才能删除草稿。
 
 ## M1 地点选择与试跑
 
@@ -55,9 +55,39 @@
 
 只给分配到的地点记打卡，显示顺序不限制到达顺序。列表数量必须是正整数。候选不足时会提示实际数量，已有试跑保持不变。主持人可以重新发起试跑以检查随机效果。试跑不写入正式分配，不判定连线或名次。
 
+## M3 举办正式场次
+
+先在草稿中建立地点。假设编号为 `0K7M2Q`，主持人已建立 8 个地点，可以这样举办第一场。
+
+| 操作者 | 命令 | 结果 |
+| --- | --- | --- |
+| 主持人 | `/myevent publish 0K7M2Q list 3 capacity 8` | 冻结当前版本，从 8 个地点抽取 3 个，最多 8 人报名 |
+| 主持人 | `/myevent share 0K7M2Q` | 点击复制带编号的加入命令 |
+| 玩家 | `/myevent join 0K7M2Q` | 查看场次、主持人、时限和移动规则，60 秒内点击确认或输入提示中的命令 |
+| 主持人 | `/myevent launch 0K7M2Q` | 整场开赛，默认仍可报名 |
+| 玩家 | `/myevent start 0K7M2Q` | 揭晓自己的目标顺序并开始个人计时 |
+| 玩家 | `/myevent status 0K7M2Q` | 查看本场状态、个人用时、首次违规与打卡进度，已完成的目标标有 ✓ |
+| 主持人 | `/myevent pause 0K7M2Q`、`/myevent resume 0K7M2Q` | 整场暂停或恢复。暂停期间不能报名、开始或打卡，恢复时已在区域内须离开再进入 |
+| 主持人 | `/myevent close 0K7M2Q` | 开赛后关闭新报名，已报名玩家仍可开始 |
+| 主持人 | `/myevent end 0K7M2Q` | 结束进行中或已暂停场次。开赛前用 `/myevent cancel 0K7M2Q` 取消 |
+
+主持命令要求 `myevent.manage` 和活动归属，参赛命令要求 `myevent.join`，两项权限默认开放。主持人参赛也要确认报名。重复报名或开始不会重抽，玩家重登后自动恢复。个人断线和死亡不停止计时，整场暂停和正常停机不计时。修改草稿只影响下次发布。复办沿用活动编号，取得新的场次 ID，需重新报名。
+
+### 发布参数
+
+```text
+/myevent publish <编号> [list <数量>|grid] [sphere|box] [shared|individual] [strict] [invite] [early] [capacity <人数>] [duration <秒>] [personal <秒>]
+```
+
+- 不指定布局时按名称顺序分配全部符合条件的地点。指定 `list` 或 5×5 的 `grid` 时，默认全场共享无放回抽样、每人独立洗牌。加 `shared` 共用顺序，或加 `individual` 各自抽取和洗牌。可用 `sphere` 或 `box` 过滤，数量不足拒绝发布。
+- `strict` 记录首次传送违规，下车和离床除外。任何模式下传送都不触发打卡。当前场次无奖励，打完全部地点也不会自动判定完赛。
+- `invite` 限邀请报名。发布后用 `/myevent invite 0K7M2Q <在线玩家名或UUID>` 添加本场邀请。主持人可直接报名。确认命令为 `/myevent join 0K7M2Q confirm <场次ID>`，手动省略 ID 时确认最近一次有效预览。换场或断线后须重新预览。
+- `early` 只允许开赛前报名。默认容量为 100 人。整场时限 `duration` 从开赛算，个人时限 `personal` 从个人开始算，默认均不限时。时限和人数须为正整数。整场到期停止接受报名与打卡，后台定期标记完成。个人超时只停止该玩家打卡。
+- 例如 `/myevent publish 0K7M2Q grid sphere shared invite duration 3600 personal 900` 要求至少 25 个球形地点。受邀者共用同一张网格，全场一小时，每人最多 15 分钟。
+
 ## 配置与数据
 
-首次启动生成 `plugins/myEvent/config.yml`，默认每人最多 5 个草稿，每个草稿最多 100 个地点（`limits.points-per-draft`，M0 旧配置缺少时取默认值），SQLite 忙等待 5000 毫秒。支持简体中文和英语，默认跟随玩家客户端，其他语言与控制台回退到 `zh_CN`。配置变更后重启。数据保存在 `plugins/myEvent/data/myevent.db`，备份时请正常停服后复制整个数据目录。
+首次启动生成 `plugins/myEvent/config.yml`，默认每人最多 5 个草稿，1 场进行中或已暂停的活动（`limits.running-per-owner`），每个草稿最多 100 个地点（`limits.points-per-draft`，M0 旧配置缺少时取默认值），SQLite 忙等待 5000 毫秒。支持简体中文和英语，默认跟随玩家客户端，其他语言与控制台回退到 `zh_CN`。配置变更后重启。数据保存在 `plugins/myEvent/data/myevent.db`，备份时请正常停服后复制整个数据目录。
 
 ## 文档
 
@@ -65,7 +95,7 @@
 | --- | --- |
 | [产品规则](docs/PRD.md) | 组合玩法、分享编号、报名、暂停和奖品 |
 | [架构与数据](docs/ARCHITECTURE.md) | 组件、空间索引、线程与恢复 |
-| [数据库](docs/DATABASE.md) | V1–V2 表结构、迁移、事务和恢复检查 |
+| [数据库](docs/DATABASE.md) | V1–V3 表结构、迁移、事务和恢复检查 |
 | [开发顺序](docs/TASKS.md) | M0–M7 交付与验收条件 |
 | [测试计划](docs/TEST_PLAN.md) | 已验证范围与待执行用例 |
 | [术语](GLOSSARY.md) · [开发规范](AGENTS.md) · [变更记录](docs/CHANGELOG.md) | 领域语言与协作流程 |

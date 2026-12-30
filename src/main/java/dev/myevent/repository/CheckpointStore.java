@@ -11,7 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
-/** Accessed only via owner-checked DraftRepository operations on the same connection. */
+/** Load an owner-checked draft or a frozen run version on the database worker. */
 final class CheckpointStore {
     private final Connection db;
 

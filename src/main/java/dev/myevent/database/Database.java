@@ -48,7 +48,7 @@ public final class Database {
                     createV1(sql);
                     version = 1;
                 }
-                if (version == 1 || version == 2) {
+                if (version >= 1 && version <= 3) {
                     // Fail during bootstrap rather than on the first player command.
                     sql.executeQuery("SELECT id, owner_uuid, code, state, deleted_at, created_at FROM events LIMIT 0").close();
                     sql.executeQuery("SELECT event_id, version, name, created_at FROM event_versions LIMIT 0").close();
@@ -73,6 +73,8 @@ public final class Database {
                     sql.executeUpdate("PRAGMA user_version = 2");
                 }
                 sql.executeQuery("SELECT event_id,version,name,world,ax,ay,az,bx,by,bz,radius FROM checkpoints LIMIT 0").close();
+                if (version < 3) RunSchema.create(sql);
+                RunSchema.verify(sql);
             }
             return null;
         });

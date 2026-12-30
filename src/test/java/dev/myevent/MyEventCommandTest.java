@@ -83,7 +83,7 @@ class MyEventCommandTest {
         player.setLocale(Locale.US);
         assertTrue(run(player, "copy ABCDEF").contains("permission"));
         assertTrue(run(player, "rename 000000 " + "a".repeat(41)).contains("1–40"));
-        assertTrue(plugin.getCommand("myevent").tabComplete(player, "myevent", new String[]{"c"}).isEmpty());
+        assertEquals(List.of("close", "cancel"), plugin.getCommand("myevent").tabComplete(player, "myevent", new String[]{"c"}));
         player.setLocale(Locale.FRANCE);
         assertTrue(run(player, "help").contains("草稿"));
     }
@@ -206,6 +206,56 @@ class MyEventCommandTest {
     }
 
     @Test
+    void formalCommandsBindPreviewAndVerifyPermissionsBeforeRevealing() throws Exception {
+        var host = server.addPlayer("Host");
+        var guest = server.addPlayer("Guest");
+        host.setLocale(Locale.US);
+        guest.setLocale(Locale.US);
+        String created = "Database starting";
+        for (int i = 0; i < 100 && created.startsWith("Database starting"); i++) {
+            created = run(host, "create Formal");
+            Thread.sleep(10);
+        }
+        String code = created.substring(1, 7);
+        assertTrue(run(host, "publish " + code).contains("checkpoint limit"));
+        run(host, "point tool");
+        select(host, 0, Action.LEFT_CLICK_BLOCK);
+        run(host, "point sphere " + code + " 1 Secret");
+        for (var options : List.of("grid list 1", "capacity 0", "duration -1", "personal", "shared",
+                "list 1 shared individual", "box sphere", "invite invite")) {
+            assertTrue(run(host, "publish " + code + " " + options).startsWith("/myevent publish"), options);
+        }
+        assertTrue(run(host, "publish " + code + " grid").contains("checkpoint limit"));
+        var published = run(host, "publish " + code + " list 1 shared capacity 1 invite");
+        assertTrue(published.contains("PUBLISHED"), published);
+        String id = published.split("#")[1].split(" ")[0];
+        assertTrue(run(guest, "join " + code + " confirm").startsWith("Preview"));
+        assertTrue(run(guest, "pause " + code).contains("permission"));
+        assertTrue(run(host, "invite " + code + " Guest").contains(guest.getUniqueId().toString()));
+        String preview = run(guest, "join " + code);
+        assertFalse(preview.contains("Secret"));
+        assertTrue(PlainTextComponentSerializer.plainText().serialize(guest.nextComponentMessage()).endsWith("confirm " + id));
+        assertTrue(run(guest, "join " + code + " confirm 99999").startsWith("Preview"));
+        var permission = guest.addAttachment(plugin, "myevent.join", false);
+        assertTrue(run(guest, "join " + code + " confirm " + id).contains("permission"));
+        permission.setPermission("myevent.join", true);
+        assertTrue(run(guest, "join " + code + " confirm " + id).contains("Joined"));
+        assertNull(guest.nextComponentMessage());
+        assertTrue(run(guest, "start " + code).contains("unavailable"));
+        assertTrue(run(host, "launch " + code).contains("RUNNING"));
+        guest.addAttachment(plugin, "myevent.edit", false);
+        var from = new Location(guest.getWorld(), -2, 64.5, 0.5);
+        var to = new Location(guest.getWorld(), 2, 64.5, 0.5);
+        guest.setLocation(from);
+        assertTrue(run(guest, "start " + code).contains("RUNNING"));
+        assertNotNull(guest.nextComponentMessage());
+        assertTrue(PlainTextComponentSerializer.plainText().serialize(guest.nextComponentMessage()).contains("Secret"));
+        server.getPluginManager().callEvent(new PlayerMoveEvent(guest, from, to));
+        assertTrue(awaitMessage(guest, "hit").contains("Reached Secret"));
+        assertTrue(run(guest, "start " + code).contains("Already started"));
+    }
+
+    @Test
     void invalidConfigIsRejected() {
         YamlConfiguration config = new YamlConfiguration();
         config.setDefaults(plugin.getConfig());
@@ -216,6 +266,10 @@ class MyEventCommandTest {
 
     private String run(PlayerMock player, String args) throws Exception {
         assertTrue(player.performCommand("myevent " + args));
+        return awaitMessage(player, args);
+    }
+
+    private String awaitMessage(PlayerMock player, String args) throws Exception {
         for (int attempt = 0; attempt < 300; attempt++) {
             server.getScheduler().performOneTick();
             var message = player.nextComponentMessage();
