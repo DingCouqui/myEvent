@@ -1,0 +1,19 @@
+name: myEvent
+version: '${version}'
+main: dev.myevent.MyEventPlugin
+api-version: '26.4'
+description: Player-created activities for Paper.
+commands:
+  myevent:
+    description: Manage your activity drafts
+    usage: /myevent help
+permissions:
+  myevent.view:
+    description: List and inspect your own drafts
+    default: true
+  myevent.create:
+    description: Create and copy your own drafts
+    default: true
+  myevent.edit:
+    description: Rename and delete your own drafts
+    default: true

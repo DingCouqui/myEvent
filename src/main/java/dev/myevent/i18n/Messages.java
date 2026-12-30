@@ -1,0 +1,54 @@
+package dev.myevent.i18n;
+
+import dev.myevent.config.Settings;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
+
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.Properties;
+
+public final class Messages {
+    private static final Pattern TOKEN = Pattern.compile("\\{([a-z]+)}");
+    private final Properties chinese = load("zh_CN");
+    private final Properties english = load("en_US");
+    private final Settings settings;
+
+    public Messages(Settings settings) {
+        this.settings = settings;
+        if (!chinese.keySet().equals(english.keySet())) {
+            throw new IllegalStateException("Mismatched message keys");
+        }
+    }
+
+    private static Properties load(String locale) {
+        String path = "/messages/" + locale + ".properties";
+        var messages = new Properties();
+        try (var input = Messages.class.getResourceAsStream(path)) {
+            if (input == null) throw new IllegalStateException("Missing " + path);
+            messages.load(new InputStreamReader(input, StandardCharsets.UTF_8));
+            return messages;
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot read " + path, e);
+        }
+    }
+
+    public Properties forSender(CommandSender sender) {
+        if (settings.clientLocale() && sender instanceof Player player) {
+            switch (player.locale().getLanguage()) {
+                case "zh": return chinese;
+                case "en": return english;
+            }
+        }
+        return settings.locale().equals("en_US") ? english : chinese;
+    }
+
+    public static String render(Properties messages, String key, Map<String, String> args) {
+        return TOKEN.matcher(messages.getProperty(key)).replaceAll(match ->
+                Matcher.quoteReplacement(args.get(match.group(1))));
+    }
+}

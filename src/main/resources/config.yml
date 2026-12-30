@@ -1,0 +1,8 @@
+config-version: 1
+language:
+  default-locale: zh_CN
+  use-client-locale: true
+limits:
+  drafts-per-owner: 5
+database:
+  busy-timeout-ms: 5000
