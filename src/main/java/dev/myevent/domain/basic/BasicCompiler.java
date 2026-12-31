@@ -1,6 +1,7 @@
 package dev.myevent.domain.basic;
 
 import dev.myevent.domain.Goal;
+import dev.myevent.domain.Run;
 import dev.myevent.domain.RulePlan;
 import dev.myevent.domain.basic.Lexer.Token;
 import dev.myevent.domain.basic.Parser.Program;
@@ -22,16 +23,30 @@ public final class BasicCompiler {
 
     private record BoundRule(RuleContext context, Goal goal) {
         RulePlan plan() {
-            return RulePlan.v1(goal).checked(context.layout());
+            return RulePlan.forGoal(goal).checked(context.layout());
         }
+    }
+
+    private static String site(Token token, RuleContext context) {
+        var matches = context.sites().stream().filter(s -> s.equalsIgnoreCase(token.text())).toList();
+        if (matches.size() != 1) throw error("basicTimerSite", token.span());
+        return matches.getFirst();
     }
 
     private static BoundRule bind(Program program, RuleContext context) {
         Token declaration = program.declaration();
-        checkReference(declaration, program.destination());
+        if (declaration != null) checkReference(declaration, program.destination());
         int size = context.layout().size();
         Goal goal = switch (program.condition()) {
             case null -> Goal.NONE;
+            case Parser.Timer timer -> {
+                String from = site(timer.from(), context);
+                String to = site(timer.to(), context);
+                if (from.equals(to) || context.mode() != Run.Mode.ALL) {
+                    throw error("basicTimerSite", timer.to().span());
+                }
+                yield new Goal.Timer(from, to);
+            }
             case Parser.Count count -> {
                 checkReference(declaration, count.reference());
                 if (count.minimum().value() > size) {

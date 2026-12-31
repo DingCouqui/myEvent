@@ -3,6 +3,7 @@ package dev.myevent.repository;
 import dev.myevent.database.Database;
 import dev.myevent.domain.Checkpoint;
 import dev.myevent.domain.EventCode;
+import dev.myevent.domain.Goal;
 import dev.myevent.domain.RegionIndex;
 import dev.myevent.domain.Run;
 import dev.myevent.domain.Run.*;
@@ -36,13 +37,16 @@ public final class Participation {
         this.checkpoints = new CheckpointStore(store.db);
     }
 
-    private Member member(long id, UUID player) throws SQLException {
+    private Member member(Run run, UUID player) throws SQLException {
         return store.query("""
-                SELECT p.started_ms,p.violation,f.sequence,f.finished_ms,f.elapsed_ms,f.target,f.matched_groups
+                SELECT CASE WHEN p.started_ms IS NOT NULL AND ?=1 THEN
+                    COALESCE((SELECT reached_ms FROM assignments a WHERE a.run_id=p.run_id
+                        AND a.player=p.player AND a.slot=1), -1)
+                    ELSE p.started_ms END,p.violation,f.sequence,f.finished_ms,f.elapsed_ms,f.target,f.matched_groups
                 FROM participants p LEFT JOIN finishes f ON p.run_id=f.run_id AND p.player=f.player
                 WHERE p.run_id=? AND p.player=?
                 """, row -> new Member(row.getObject(1) == null ? null : row.getLong(1),
-                row.getString(2), FinishStore.read(row)), id, player)
+                row.getString(2), FinishStore.read(row)), run.rules().goal() instanceof Goal.Timer ? 1 : 0, run.id(), player)
                 .stream().findFirst().orElse(null);
     }
 
@@ -56,7 +60,7 @@ public final class Participation {
     public Run preview(UUID player, EventCode code) throws SQLException {
         Run run = runs.current(code, runs.clock.now());
         authorize(run, player);
-        if (member(run.id(), player) != null) throw new Rejected("alreadyJoined");
+        if (member(run, player) != null) throw new Rejected("alreadyJoined");
         if (run.state() == State.PAUSED || (run.state() == State.RUNNING && !run.rules().late())) {
             throw new Rejected("registrationClosed");
         }
@@ -91,7 +95,7 @@ public final class Participation {
     public Status status(UUID player, EventCode code) throws SQLException {
         Run run = runs.current(code, runs.clock.now());
         authorize(run, player);
-        var member = member(run.id(), player);
+        var member = member(run, player);
         var progress = member == null || member.started == null ? null : progress(run, player, member);
         return new Status(run, member != null, progress);
     }
@@ -101,13 +105,13 @@ public final class Participation {
             long tick = runs.clock.now();
             Run run = runs.current(code, tick);
             if (run.state() != State.RUNNING) throw new Rejected("runState");
-            var member = member(run.id(), player);
+            var member = member(run, player);
             if (member == null) throw new Rejected("notJoined");
             if (member.started != null) throw new Rejected("alreadyStarted");
             store.update("UPDATE participants SET started_ms=? WHERE run_id=? AND player=?",
                     run.elapsed(), run.id(), player);
             saveClock(run, tick);
-            return active(progress(run, player, new Member(run.elapsed(), null, null)));
+            return active(progress(run, player, member(run, player)));
         });
     }
 
@@ -130,6 +134,9 @@ public final class Participation {
         for (int i = 0; i < ids.size(); i++) {
             if (ids.get(i).slot() != i + 1) throw invalidAssignment(run);
         }
+        if (run.rules().goal() instanceof Goal.Timer timer
+                && (!ids.stream().map(Assigned::target).toList().equals(List.of(timer.from(), timer.to()))
+                || (reached.contains(timer.to()) && !reached.contains(timer.from())))) throw invalidAssignment(run);
         return new Progress(run, player, member.started, new Assignment<>(run.rules().layout(),
                 ids.stream().map(Assigned::target).toList()),
                 Set.copyOf(reached), member.violation, member.finish);
@@ -152,7 +159,7 @@ public final class Participation {
     public List<Active> restore(UUID player) throws SQLException {
         var result = new ArrayList<Active>();
         for (Run run : runs.running(player)) {
-            var member = member(run.id(), player);
+            var member = member(run, player);
             if (member.finish == null && !run.expired() && !run.timedOut(member.started)) {
                 try {
                     result.add(active(progress(run, player, member)));
@@ -168,7 +175,7 @@ public final class Participation {
         var result = new ArrayList<Active>();
         var frozen = checkpoints.load(run.draft());
         for (UUID player : online) {
-            var member = member(run.id(), player);
+            var member = member(run, player);
             if (member != null && member.started != null && member.finish == null && !run.timedOut(member.started)) {
                 result.add(active(progress(run, player, member), frozen));
             }
@@ -183,6 +190,15 @@ public final class Participation {
 
     /** The command, pause and movement queues share one ordering. Reject an old epoch even after resume. */
     public Update record(Progress source, String target, String cause) throws SQLException {
+        return record(source, target, cause, false);
+    }
+
+    public Update crossBoth(Progress source) throws SQLException {
+        var timer = (Goal.Timer) source.run().rules().goal();
+        return record(source, timer.to(), null, true);
+    }
+
+    private Update record(Progress source, String target, String cause, boolean both) throws SQLException {
         if ((target == null) == (cause == null)) throw new IllegalArgumentException();
         return Database.transaction(store.db, () -> {
             long tick = runs.clock.now();
@@ -195,9 +211,21 @@ public final class Participation {
             if (run.id() != source.run().id() || run.epoch() != source.run().epoch() || run.state() != State.RUNNING) {
                 return Update.IGNORED;
             }
-            var member = member(run.id(), source.player());
+            var member = member(run, source.player());
             if (member == null || member.started == null || member.finish != null || run.timedOut(member.started)) {
                 return Update.IGNORED;
+            }
+            long started = member.started;
+            if (target != null && run.rules().goal() instanceof Goal.Timer timer) {
+                if (both) {
+                    if (!source.assignment().ids().equals(List.of(timer.from(), timer.to()))) return Update.IGNORED;
+                    if (started != Run.WAITING || store.update("""
+                            UPDATE assignments SET reached_ms=? WHERE run_id=? AND player=?
+                            AND slot=1 AND target=? AND reached_ms IS NULL
+                            """, run.elapsed(), run.id(), source.player(), timer.from()) != 1) return Update.IGNORED;
+                    started = run.elapsed();
+                }
+                if (!target.equals(started == Run.WAITING ? timer.from() : timer.to())) return Update.IGNORED;
             }
             int changed;
             if (target != null) {
@@ -213,8 +241,12 @@ public final class Participation {
                         UPDATE participants SET violation=? WHERE run_id=? AND player=? AND violation IS NULL
                         """, cause, run.id(), source.player());
             }
-            if (changed == 0) return Update.IGNORED;
-            Finish finish = target == null ? null : runs.finishes.evaluate(run, source.player(), member.started, target);
+            if (changed == 0) {
+                if (both) throw invalidAssignment(run);
+                return Update.IGNORED;
+            }
+            Finish finish = target == null || started == Run.WAITING ? null
+                    : runs.finishes.evaluate(run, source.player(), started, target);
             saveClock(run, tick);
             if (finish != null && !run.rules().prizes().items().isEmpty()) {
                 runs.settlement.finish(run.id(), source.player());

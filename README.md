@@ -111,7 +111,7 @@ V:IF COUNT(V)>=3 THEN:COMPLETE:END IF:END ON:END
 | 主持人 | `/myevent share 0K7M2Q` | 点击复制带编号的加入命令 |
 | 玩家 | `/myevent join 0K7M2Q` | 查看场次、主持人、时限和移动规则，60 秒内点击确认或输入提示中的命令 |
 | 主持人 | `/myevent launch 0K7M2Q` | 整场开赛，默认仍可报名 |
-| 玩家 | `/myevent start 0K7M2Q` | 揭晓自己的目标顺序并开始个人计时 |
+| 玩家 | `/myevent start 0K7M2Q` | 揭晓目标。定点计时规则进入待跑，其他规则开始个人计时 |
 | 玩家 | `/myevent status 0K7M2Q` | 查看本场状态、个人用时、首次违规与打卡进度，已完成的目标标有 ✓ |
 | 主持人 | `/myevent pause 0K7M2Q`、`/myevent resume 0K7M2Q` | 整场暂停或恢复。暂停期间不能报名、开始或打卡，恢复时已在区域内须离开再进入 |
 | 主持人 | `/myevent close 0K7M2Q` | 开赛后关闭新报名，已报名玩家仍可开始 |
@@ -149,6 +149,8 @@ V:IF COUNT(V)>=3 THEN:COMPLETE:END IF:END ON:END
 首次达标后个人用时和进度锁定，其他玩家可以继续比赛。一次命中多组时只产生一条成绩，列出所有命中组的编号。当前场次用 `/myevent status 0K7M2Q` 查看进度。场次结束或复办后，用 `/myevent result 0K7M2Q 6` 查看自己的第 6 场成绩，编号和场次 ID 请换成实际值。此命令使用 `myevent.join` 权限。
 
 ## M4.2 用 myBASIC v1 预览和发布
+
+如需从离开起点计时到进入终点，参见[定点计时示例](docs/MYBASIC.md)。
 
 主持人使用 `myevent.manage` 权限输入 `/myevent rule <编号> [发布参数] <line|book> <源码>`。可选参数与 `publish` 相同，但不再填写 `set` 或 `pattern`。先选择布局，再输入源码。以下命令各占一行，编号请换成自己的活动编号。
 

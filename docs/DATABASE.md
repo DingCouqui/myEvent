@@ -88,3 +88,7 @@ M4.2 使用数据库版本 4。V4 的无条件行、正整数阈值、规范位�
 ## 备份和恢复
 
 请同时保留对应时间点的玩家数据。只回滚一侧可能导致重复交付或物品丢失。正常停服并确认日志出现 `SQLite closed`，复制整个 data 目录，包括可能存在的 WAL 文件。恢复前保留当前目录的独立副本，停服状态下恢复同一时间点的数据文件。检查 `PRAGMA integrity_check` 返回 ok、`PRAGMA foreign_key_check` 无记录，重启后核对版本、编号与名称。不要通过改写 user_version 跳过失败的迁移。
+
+## 离开起点计时（沿用 V6 表结构）
+
+editor_versions 和 run_plans 的 model=2 使用 T起点名,终点名 编码，名称为 ASCII 标识符。冻结触发器为 LEAVE_THEN_ENTER，run_conditions.threshold=2。participants.started_ms 记录进入待跑的场次时刻。assignments 的位置 1、2 分别保存离开和到达的有效时刻，位置 1 未命中时个人计时尚未启动。恢复时读取位置 1，成绩为两次 reached_ms 之差。同段两次命中与成绩在同一事务写入。模型 1 保留原解释。

@@ -121,7 +121,8 @@ public final class RunRepository {
         if (available == 0) throw new Rejected("runPoints");
         Layout layout = rules.mode() == Mode.ALL ? Layout.list(available) : rules.layout();
         if (layout == null || layout.size() > available) throw new Rejected("runPoints");
-        return new RuleContext(snapshot.draft().id(), snapshot.draft().version(), layout, rules.mode(), rules.shape());
+        return new RuleContext(snapshot.draft().id(), snapshot.draft().version(), layout, rules.mode(), rules.shape(),
+                points.stream().filter(rules.shape()::accepts).map(point -> point.name()).toList());
     }
 
     /** Read only. In particular this never calls prepare() or consumes any randomness. */
@@ -305,7 +306,7 @@ public final class RunRepository {
                     INSERT INTO runs(event_id,version,host_name,state,rows,cols,mode,shape,strict,private,late,
                                      capacity,duration_ms,personal_ms,checkpoint_at)
                     VALUES(?,?,?,'PUBLISHED',?,?,?,?,?,?,?,?,?,?,?)
-                    """, draft.id(), draft.version(), host, layout.rows(), layout.columns(), frozen.mode(), frozen.shape(),
+                    """, draft.id(), draft.version(), host, frozen.layout().rows(), frozen.layout().columns(), frozen.mode(), frozen.shape(),
                     frozen.strict(), frozen.inviteOnly(), frozen.late(), frozen.capacity(), frozen.duration(),
                     frozen.personal(), System.currentTimeMillis());
             long id = store.count("SELECT last_insert_rowid()");

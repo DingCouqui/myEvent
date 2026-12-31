@@ -27,6 +27,97 @@ class RunRepositoryTest extends DatabaseFixture {
     private final EventCode code = new EventCode("0K7M2Q");
     private DraftRepository drafts;
 
+    @Test
+    void timedDepartureAndFinish() throws Exception {
+        try (var db = Database.open(file(), 500)) {
+            var repo = open(db);
+            var source = Source.line("PROGRAM Race:ON LEAVE p2:START TIMER:END ON:ON ENTER P1:"
+                    + "STOP TIMER:COMPLETE:END ON:RANK BY TIMER ASC:END");
+            var options = new Rules(null, Mode.ALL, Shape.SPHERE, true, false, true, 2, 0, 100);
+            var preview = repo.preview(host, code, options, source);
+            assertThrows(Diagnostic.Failure.class, () -> repo.preview(host, code, rules(Mode.STANDARD), source));
+            assertEquals(2, preview.rules().plan().modelVersion());
+            var review = repo.review(host, code, preview.context().version(), "Title", "", options, source);
+            var draft = repo.save(host, code, review);
+            var run = repo.publishSaved(host, "Host", code, draft.version());
+            repo.change(host, code, "launch");
+            var players = repo.players;
+            for (var id : List.of(a, b)) {
+                players.join(id, code, run.id());
+                players.start(id, code);
+            }
+            tick.addAndGet(500);
+            var active = players.restore(a).getFirst();
+            var first = active.progress();
+            assertEquals(List.of("P2", "P1"), first.assignment().ids());
+            assertEquals(0, first.elapsed());
+            assertFalse(players.record(first, "P1", null).saved());
+            var trial = new Trial(active.remaining(), false);
+            var world = drafts.snapshot(host, code).points().getFirst().region().world();
+            var timer = (Goal.Timer) run.rules().goal();
+            var start = new Position(10, 64, 0);
+            var finish = new Position(5, 64, 0);
+            var outside = new Position(8, 64, 0);
+            assertEquals(Trial.Crossing.NONE, trial.timedMove(world, outside, finish, timer, true));
+            assertEquals(Trial.Crossing.BOTH, trial.timedMove(world, start, finish, timer, true));
+            assertTrue(players.record(first, "P2", null).saved());
+            tick.addAndGet(50);
+            assertFalse(players.record(first, "P2", null).saved());
+            var restored = players.restore(a).getFirst().progress();
+            assertEquals(50, restored.elapsed());
+            tick.addAndGet(10);
+            assertEquals(60, players.record(restored, "P1", null).finish().elapsed());
+            var second = players.restore(b).getFirst().progress();
+            assertEquals(0, players.crossBoth(second).finish().elapsed());
+            assertFalse(players.crossBoth(second).saved());
+            var board = repo.settlement.board(host, code, run.id(), 1).entries();
+            assertEquals(0, board.getFirst().elapsed());
+            assertEquals(60, board.getLast().elapsed());
+        }
+    }
+
+    @Test
+    void timerSurvivesRestartAndExpiresFromDeparture() throws Exception {
+        try (var db = Database.open(file(), 500)) {
+            var repo = open(db);
+            var options = new Rules(null, Mode.ALL, Shape.SPHERE, true, false, true, 2, 0, 100);
+            var text = EditorConfig.generate(new Goal.Timer("P1", "P2")).pages().getFirst();
+            for (var invalid : List.of(text.replace("P2", "P1"), text.replace("P1", "Missing"),
+                    text.replace("ASC", "DESC"), text.replace("STOP TIMER:", ""))) {
+                assertThrows(Diagnostic.Failure.class, () -> repo.preview(host, code, options, Source.line(invalid)));
+            }
+            var preview = repo.preview(host, code, options, Source.book(List.of(text)));
+            var run = repo.confirm(host, "Host", code, preview);
+            repo.change(host, code, "launch");
+            repo.players.join(a, code, run.id());
+            var active = repo.players.start(a, code);
+            var trial = new Trial(active.remaining(), true);
+            var world = drafts.snapshot(host, code).points().getFirst().region().world();
+            var timer = (Goal.Timer) run.rules().goal();
+            var start = new Position(5, 64, 0);
+            var middle = new Position(8, 64, 0);
+            assertEquals(Trial.Crossing.START, trial.timedMove(world, start, middle, timer, true));
+            assertEquals(Trial.Crossing.NONE, trial.timedMove(world, middle, start, timer, true));
+            assertEquals(Trial.Crossing.NONE, trial.timedMove(world, start, middle, timer, true));
+            assertEquals(Trial.Crossing.FINISH, trial.timedMove(world, middle, new Position(12, 64, 0), timer, true));
+            tick.addAndGet(200);
+            assertTrue(repo.players.record(active.progress(), "P1", null).saved());
+            tick.addAndGet(40);
+            repo.change(host, code, "pause");
+            repo.clock.checkpoint(true);
+        }
+        tick.addAndGet(500);
+        try (var db = Database.open(file(), 500)) {
+            var repo = open(db);
+            repo.clock.recover();
+            var progress = repo.change(host, code, "resume", Set.of(a)).resumed().getFirst().progress();
+            assertEquals(40, progress.elapsed());
+            tick.addAndGet(60);
+            assertFalse(repo.players.record(progress, "P2", null).saved());
+            assertTrue(repo.players.restore(a).isEmpty());
+        }
+    }
+
     private Path file() { return dir.resolve("runs.db"); }
 
     private RunRepository open(Connection db) throws SQLException {

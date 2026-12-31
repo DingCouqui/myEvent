@@ -463,6 +463,10 @@ public final class Editor implements Listener {
                 int index = layout.equals(Layout.GRID) ? i / 5 * 9 + i % 5 + 2 : i % 36;
                 m.button(index, chosen.contains(slot) ? LIME_STAINED_GLASS_PANE : GRAY_STAINED_GLASS_PANE,
                         "uiHit", "" + slot, () -> {
+                            if (config.rules().goal() instanceof Goal.Timer) {
+                                if (slot == 2 && !chosen.contains(1)) return;
+                                if (slot == 1) chosen.remove(2);
+                            }
                             if (!chosen.add(slot)) chosen.remove(slot);
                             simulate(review, publishing, chosen, page);
                         });

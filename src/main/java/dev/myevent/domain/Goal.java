@@ -29,6 +29,21 @@ public sealed interface Goal {
         public Match evaluate(Set<Integer> reached) { return Match.MISS; }
     }
 
+    record Timer(String from, String to) implements Goal {
+        public Timer {
+            if (!from.matches("[A-Za-z][A-Za-z0-9_]{0,31}") || !to.matches("[A-Za-z][A-Za-z0-9_]{0,31}")
+                    || from.equalsIgnoreCase(to)) throw new IllegalArgumentException();
+        }
+
+        public void validate(Layout layout) {
+            if (layout.size() < 2) throw new IllegalArgumentException();
+        }
+
+        public Match evaluate(Set<Integer> reached) {
+            return new Match(reached.contains(1) && reached.contains(2), List.of());
+        }
+    }
+
     record Count(int minimum) implements Goal {
         public Count {
             if (minimum < 1) throw new IllegalArgumentException("Expected a positive threshold");

@@ -36,12 +36,16 @@ public record Run(long id, Draft draft, String host, State state, int epoch, Rul
 
         public Rules(Layout layout, Mode mode, Shape shape, boolean strict, boolean inviteOnly,
                      boolean late, int capacity, long duration, long personal, Goal goal) {
-            this(layout, mode, shape, strict, inviteOnly, late, capacity, duration, personal, RulePlan.v1(goal));
+            this(layout, mode, shape, strict, inviteOnly, late, capacity, duration, personal, RulePlan.forGoal(goal));
         }
 
         public Goal goal() { return plan.goal(); }
 
         public Rules bind(Layout resolved, RulePlan selected) {
+            if (selected.goal() instanceof Goal.Timer) {
+                if (mode != Mode.ALL) throw new IllegalArgumentException();
+                resolved = Layout.list(2);
+            }
             return new Rules(resolved, mode, shape, strict, inviteOnly, late, capacity, duration, personal,
                     selected.checked(resolved), prizes);
         }
@@ -59,6 +63,11 @@ public record Run(long id, Draft draft, String host, State state, int epoch, Rul
 
         public TargetPool<String> prepare(List<Checkpoint> points, RandomGenerator random) {
             var pool = TargetPool.collect(points, Checkpoint::name, shape::accepts);
+            if (goal() instanceof Goal.Timer timer) {
+                var endpoints = List.of(timer.from(), timer.to());
+                if (!pool.ids().containsAll(endpoints)) throw new IllegalArgumentException();
+                return TargetPool.of(endpoints);
+            }
             var plan = switch (mode) {
                 case ALL -> new AssignmentPlan(layout, NONE, NONE);
                 case STANDARD -> AssignmentPlan.standard(layout);
@@ -80,8 +89,11 @@ public record Run(long id, Draft draft, String host, State state, int epoch, Rul
         return rules.duration > 0 && elapsed >= rules.duration;
     }
 
+    /** Armed but no departure yet. Never stored as a negative database timestamp. */
+    public static final long WAITING = -1;
+
     public boolean timedOut(long started) {
-        return rules.personal > 0 && elapsed - started >= rules.personal;
+        return started != WAITING && rules.personal > 0 && elapsed - started >= rules.personal;
     }
 
     public record Finish(long sequence, long finished, long elapsed, String target, String matchedGroups) {}
@@ -89,6 +101,7 @@ public record Run(long id, Draft draft, String host, State state, int epoch, Rul
     public record Progress(Run run, UUID player, long started, Assignment<String> assignment,
                            Set<String> completed, String violation, Finish finish) {
         public long elapsed() {
+            if (started == WAITING) return 0;
             return finish == null ? run.elapsed() - started : finish.elapsed();
         }
     }

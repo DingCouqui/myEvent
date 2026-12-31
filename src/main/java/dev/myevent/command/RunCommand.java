@@ -87,7 +87,7 @@ public final class RunCommand implements Listener {
             var context = preview.context();
             var lang = messages.forSender(player);
             messages.send(player, "basicPreview", Map.of("code", code.value(), "version", "" + context.version(),
-                    "size", "" + context.layout().size(), "goal", describeGoal(player, preview.rules().goal()),
+                    "size", "" + preview.rules().layout().size(), "goal", describeGoal(player, preview.rules().goal()),
                     "prizes", prizes.describe(player, preview.rules().prizes()),
                     "shape", context.shape().name(), "mode", context.mode().name()));
             String confirm = "/myevent publish " + code.value() + " rule " + ticket;
@@ -221,6 +221,7 @@ public final class RunCommand implements Listener {
     String describeGoal(Player player, Goal goal) {
         var lang = messages.forSender(player);
         return switch (goal) {
+            case Goal.Timer timer -> Messages.render(lang, "timerGoal", Map.of("from", timer.from(), "to", timer.to()));
             case Goal.None ignored -> lang.getProperty("progressOnly");
             case Goal.Count count -> Messages.render(lang, "countGoal", Map.of("count", "" + count.minimum()));
             case Goal.Pattern pattern -> Messages.render(lang, "patternGoal",
@@ -263,6 +264,8 @@ public final class RunCommand implements Listener {
                 "cause", progress.violation() == null ? "—" : progress.violation()));
         if (progress.finish() != null) {
             messages.finish(player, status.run().draft().code().value(), status.run().id(), progress.finish());
+        } else if (progress.started() == Run.WAITING) {
+            messages.send(player, "timerWaiting");
         } else if (status.run().timedOut(progress.started())) {
             messages.send(player, "timedOut");
         }

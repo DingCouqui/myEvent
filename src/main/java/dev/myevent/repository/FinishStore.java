@@ -25,6 +25,7 @@ final class FinishStore {
     void savePlan(long run, RulePlan plan) throws SQLException {
         switch (plan.goal()) {
             case Goal.None ignored -> {}
+            case Goal.Timer ignored -> store.update("INSERT INTO run_conditions(run_id,threshold) VALUES(?,2)", run);
             case Goal.Count count -> store.update("INSERT INTO run_conditions(run_id,threshold) VALUES(?,?)",
                     run, count.minimum());
             case Goal.Pattern pattern -> store.update("INSERT INTO run_conditions(run_id,position_groups) VALUES(?,?)",
@@ -35,7 +36,11 @@ final class FinishStore {
     static RulePlan readPlan(ResultSet row, Layout layout) throws SQLException {
         // V4 stores only canonical Goal data. Never reinterpret it as source.
         Goal goal = Goal.NONE;
-        if (row.getObject("condition_id") != null) {
+        if ("LEAVE_THEN_ENTER".equals(row.getString("trigger_kind"))) {
+            if (layout.size() != 2 || row.getLong("threshold") != 2 || row.getString("position_groups") != null
+                    || !"ALL".equals(row.getString("mode"))) throw new IllegalArgumentException("Invalid timed route");
+            goal = EditorStore.decode(row.getString("goal"));
+        } else if (row.getObject("condition_id") != null) {
             String groups = row.getString("position_groups");
             if (row.getObject("threshold") != null && groups == null) {
                 goal = new Goal.Count(Math.toIntExact(row.getLong("threshold")));
@@ -48,7 +53,7 @@ final class FinishStore {
                 throw new IllegalArgumentException("Invalid V4 condition");
             }
         }
-        return RulePlan.v1(goal).checked(layout);
+        return RulePlan.forGoal(goal).checked(layout);
     }
 
     Finish evaluate(Run run, UUID player, long started, String target) throws SQLException {

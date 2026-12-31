@@ -16,13 +16,19 @@ final class EditorStore {
 
     static String encode(Goal goal) {
         return switch (goal) {
+            case Goal.Timer timer -> "T" + timer.from() + "," + timer.to();
             case Goal.None ignored -> "-";
             case Goal.Count count -> "C" + count.minimum();
             case Goal.Pattern pattern -> "P" + PositionGroups.encode(pattern);
         };
     }
 
-    private static Goal decode(String value) {
+    static Goal decode(String value) {
+        if (value.startsWith("T")) {
+            var pair = value.substring(1).split(",", -1);
+            if (pair.length != 2) throw new IllegalArgumentException();
+            return new Goal.Timer(pair[0], pair[1]);
+        }
         if (value.equals("-")) return Goal.NONE;
         if (value.startsWith("C")) return new Goal.Count(Integer.parseInt(value.substring(1)));
         if (value.startsWith("P")) return PositionGroups.decode(value.substring(1));
@@ -49,7 +55,8 @@ final class EditorStore {
         return store.query("""
                 SELECT * FROM editor_versions WHERE event_id=? AND version<=? ORDER BY version DESC LIMIT 1
                 """, row -> {
-            if (row.getLong("model") != 1) throw new RunRepository.Rejected("basicCorrupt");
+            var plan = RulePlan.forGoal(decode(row.getString("goal")));
+            if (row.getLong("model") != plan.modelVersion()) throw new RunRepository.Rejected("basicCorrupt");
             String encoded = row.getString("prizes");
             var prizes = encoded.isEmpty() ? Prizes.NONE : new Prizes(Arrays.stream(encoded.split(",")).map(s -> {
                 String[] parts = s.split(":");
@@ -59,7 +66,7 @@ final class EditorStore {
             var rules = new Run.Rules(layout, Run.Mode.valueOf(row.getString("mode")),
                     Run.Shape.valueOf(row.getString("shape")), row.getBoolean("strict"), row.getBoolean("private"),
                     row.getBoolean("late"), row.getInt("capacity"), row.getLong("duration_ms"), row.getLong("personal_ms"),
-                    RulePlan.v1(decode(row.getString("goal"))).checked(layout), prizes);
+                    plan.checked(layout), prizes);
             return new EditorConfig(draft.name(), row.getString("description"), rules, source(row));
         }, draft.id(), draft.version()).stream().findFirst().orElse(null);
     }

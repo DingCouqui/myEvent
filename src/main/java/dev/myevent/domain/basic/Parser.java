@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
 
 import static dev.myevent.domain.basic.Diagnostic.error;
 
-/** Fixed-depth grammar. The mandatory trigger and action have no variable operands except the set. */
+/** Fixed-depth grammar. Both program forms consume every statement before binding. */
 final class Parser {
     private static final Set<String> RESERVED = Set.of("PROGRAM", "DIM", "AS", "SET", "ON", "ENTER",
             "SITES", "ADD", "TARGET", "TO", "IF", "THEN", "COMPLETE", "END", "COUNT", "ALL", "SLOTS", "OR");
@@ -21,6 +21,7 @@ final class Parser {
 
     record Program(Token name, Token declaration, Token destination, Condition condition, Span span) {}
     sealed interface Condition {}
+    record Timer(Token from, Token to) implements Condition {}
     record Count(Token reference, Number minimum, Span span) implements Condition {}
     record Groups(List<Group> groups, Span span) implements Condition {}
     record Group(Token reference, List<Number> slots, Span span) {}
@@ -40,6 +41,26 @@ final class Parser {
         var start = statement.span().start();
         Token name = identifier();
         end();
+        if (index < input.statements().size()
+                && input.statements().get(index).tokens().getFirst().text().equals("ON")) {
+            begin("ON");
+            expect("LEAVE");
+            Token from = identifier();
+            end();
+            line("START", "TIMER");
+            line("END", "ON");
+            begin("ON");
+            expect("ENTER");
+            Token to = identifier();
+            end();
+            line("STOP", "TIMER");
+            line("COMPLETE");
+            line("END", "ON");
+            line("RANK", "BY", "TIMER", "ASC");
+            line("END");
+            if (index < input.statements().size()) throw error("basicTrailing", input.statements().get(index).span());
+            return new Program(name, null, null, new Timer(from, to), new Span(start, statement.span().end()));
+        }
         begin("DIM");
         Token declaration = identifier();
         expect("AS");
@@ -113,6 +134,12 @@ final class Parser {
             groups.add(new Group(reference, List.copyOf(slots), new Span(groupStart, previous().span().end())));
         } while (take("OR"));
         return new Groups(List.copyOf(groups), new Span(start, previous().span().end()));
+    }
+
+    private void line(String first, String... rest) {
+        begin(first);
+        for (String word : rest) expect(word);
+        end();
     }
 
     private void begin(String keyword) {
