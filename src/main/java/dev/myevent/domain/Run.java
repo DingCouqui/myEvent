@@ -24,8 +24,14 @@ public record Run(long id, Draft draft, String host, State state, int epoch, Rul
     }
 
     public record Rules(Layout layout, Mode mode, Shape shape, boolean strict, boolean inviteOnly,
-                        boolean late, int capacity, long duration, long personal) {
+                        boolean late, int capacity, long duration, long personal, Goal goal) {
+        public Rules(Layout layout, Mode mode, Shape shape, boolean strict, boolean inviteOnly,
+                     boolean late, int capacity, long duration, long personal) {
+            this(layout, mode, shape, strict, inviteOnly, late, capacity, duration, personal, Goal.NONE);
+        }
+
         public Rules {
+            java.util.Objects.requireNonNull(goal);
             if (capacity < 1 || duration < 0 || personal < 0) throw new IllegalArgumentException();
         }
 
@@ -56,8 +62,14 @@ public record Run(long id, Draft draft, String host, State state, int epoch, Rul
         return rules.personal > 0 && elapsed - started >= rules.personal;
     }
 
+    public record Finish(long sequence, long finished, long elapsed, String target, String matchedGroups) {}
+
     public record Progress(Run run, UUID player, long started, Assignment<String> assignment,
-                           Set<String> completed, String violation) {}
+                           Set<String> completed, String violation, Finish finish) {
+        public long elapsed() {
+            return finish == null ? run.elapsed() - started : finish.elapsed();
+        }
+    }
 
     public record Active(Progress progress, RegionIndex remaining) {}
 }

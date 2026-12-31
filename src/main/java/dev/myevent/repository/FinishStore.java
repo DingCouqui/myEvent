@@ -1,0 +1,74 @@
+package dev.myevent.repository;
+
+import dev.myevent.domain.EventCode;
+import dev.myevent.domain.Goal;
+import dev.myevent.domain.PositionGroups;
+import dev.myevent.domain.Run;
+import dev.myevent.domain.Run.Finish;
+import dev.myevent.domain.collection.Layout;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+/** Only the transaction that changed an assignment may create a finish. */
+final class FinishStore {
+    private final RunStore store;
+
+    FinishStore(RunStore store) {
+        this.store = store;
+    }
+
+    void saveGoal(long run, Goal goal) throws SQLException {
+        switch (goal) {
+            case Goal.None ignored -> {}
+            case Goal.Count count -> store.update("INSERT INTO run_conditions(run_id,threshold) VALUES(?,?)",
+                    run, count.minimum());
+            case Goal.Pattern pattern -> store.update("INSERT INTO run_conditions(run_id,position_groups) VALUES(?,?)",
+                    run, PositionGroups.encode(pattern));
+        }
+    }
+
+    static Goal readGoal(ResultSet row, Layout layout) throws SQLException {
+        if (row.getObject("condition_id") == null) return Goal.NONE;
+        Goal goal = row.getObject("threshold") != null ? new Goal.Count(row.getInt("threshold"))
+                : PositionGroups.decode(row.getString("position_groups"));
+        goal.validate(layout);
+        return goal;
+    }
+
+    Finish evaluate(Run run, UUID player, long started, String target) throws SQLException {
+        Goal goal = run.rules().goal();
+        if (goal instanceof Goal.None) return null;
+        var slots = store.query("""
+                SELECT slot FROM assignments WHERE run_id=? AND player=? AND reached_ms IS NOT NULL
+                """, row -> row.getInt(1), run.id(), player);
+        var match = goal.evaluate(Set.copyOf(slots));
+        if (!match.satisfied()) return null;
+
+        long sequence = store.count("SELECT COALESCE(MAX(sequence),0)+1 FROM finishes WHERE run_id=?", run.id());
+        String groups = match.groups().stream().map(String::valueOf).collect(Collectors.joining(","));
+        long elapsed = run.elapsed() - started;
+        store.update("""
+                INSERT INTO finishes(run_id,player,sequence,finished_ms,elapsed_ms,target,matched_groups)
+                VALUES(?,?,?,?,?,?,?)
+                """, run.id(), player, sequence, run.elapsed(), elapsed, target, groups);
+        return new Finish(sequence, run.elapsed(), elapsed, target, groups);
+    }
+
+    static Finish read(ResultSet row) throws SQLException {
+        if (row.getObject("sequence") == null) return null;
+        return new Finish(row.getLong("sequence"), row.getLong("finished_ms"), row.getLong("elapsed_ms"),
+                row.getString("target"), row.getString("matched_groups"));
+    }
+
+    Finish result(UUID player, EventCode code, long runId) throws SQLException {
+        return store.query("""
+                SELECT f.* FROM finishes f JOIN runs r ON r.id=f.run_id JOIN events e ON e.id=r.event_id
+                WHERE e.code=? AND f.run_id=? AND f.player=?
+                """, FinishStore::read, code.value(), runId, player)
+                .stream().findFirst().orElseThrow(() -> new RunRepository.Rejected("noFinish"));
+    }
+}

@@ -44,7 +44,7 @@ public class MyEventPlugin extends JavaPlugin {
                     disable(error);
                 } else {
                     tracker.ready();
-                    getLogger().info("SQLite ready: schemaVersion=3, file=" + file);
+                    getLogger().info("SQLite ready: schemaVersion=4, file=" + file);
                 }
             }));
         } catch (RuntimeException error) {

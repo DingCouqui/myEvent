@@ -19,7 +19,10 @@ import java.util.random.RandomGenerator;
 
 public final class Participation {
     public record Status(Run run, boolean joined, Progress progress) {}
-    private record Member(Long started, String violation) {}
+    public record Update(boolean saved, Finish finish) {
+        private static final Update IGNORED = new Update(false, null);
+    }
+    private record Member(Long started, String violation, Finish finish) {}
 
     private final RunRepository runs;
     private final RunStore store;
@@ -34,8 +37,12 @@ public final class Participation {
     }
 
     private Member member(long id, UUID player) throws SQLException {
-        return store.query("SELECT started_ms,violation FROM participants WHERE run_id=? AND player=?",
-                row -> new Member(row.getObject(1) == null ? null : row.getLong(1), row.getString(2)), id, player)
+        return store.query("""
+                SELECT p.started_ms,p.violation,f.sequence,f.finished_ms,f.elapsed_ms,f.target,f.matched_groups
+                FROM participants p LEFT JOIN finishes f ON p.run_id=f.run_id AND p.player=f.player
+                WHERE p.run_id=? AND p.player=?
+                """, row -> new Member(row.getObject(1) == null ? null : row.getLong(1),
+                row.getString(2), FinishStore.read(row)), id, player)
                 .stream().findFirst().orElse(null);
     }
 
@@ -73,6 +80,10 @@ public final class Participation {
         });
     }
 
+    public Finish result(UUID player, EventCode code, long runId) throws SQLException {
+        return runs.finishes.result(player, code, runId);
+    }
+
     public Status status(UUID player, EventCode code) throws SQLException {
         Run run = runs.current(code, runs.clock.now());
         authorize(run, player);
@@ -92,7 +103,7 @@ public final class Participation {
             store.update("UPDATE participants SET started_ms=? WHERE run_id=? AND player=?",
                     run.elapsed(), run.id(), player);
             saveClock(run, tick);
-            return active(progress(run, player, new Member(run.elapsed(), null)));
+            return active(progress(run, player, new Member(run.elapsed(), null, null)));
         });
     }
 
@@ -106,7 +117,7 @@ public final class Participation {
             return target;
         }, run.id(), player);
         return new Progress(run, player, member.started, new Assignment<>(run.rules().layout(), ids),
-                Set.copyOf(reached), member.violation);
+                Set.copyOf(reached), member.violation, member.finish);
     }
 
     private Active active(Progress progress) throws SQLException {
@@ -127,7 +138,9 @@ public final class Participation {
         var result = new ArrayList<Active>();
         for (Run run : runs.running(player)) {
             var member = member(run.id(), player);
-            if (!run.expired() && !run.timedOut(member.started)) result.add(active(progress(run, player, member)));
+            if (member.finish == null && !run.expired() && !run.timedOut(member.started)) {
+                result.add(active(progress(run, player, member)));
+            }
         }
         return List.copyOf(result);
     }
@@ -137,7 +150,7 @@ public final class Participation {
         var frozen = checkpoints.load(run.draft());
         for (UUID player : online) {
             var member = member(run.id(), player);
-            if (member != null && member.started != null && !run.timedOut(member.started)) {
+            if (member != null && member.started != null && member.finish == null && !run.timedOut(member.started)) {
                 result.add(active(progress(run, player, member), frozen));
             }
         }
@@ -150,7 +163,7 @@ public final class Participation {
     }
 
     /** The command, pause and movement queues share one ordering. Reject an old epoch even after resume. */
-    public boolean record(Progress source, String target, String cause) throws SQLException {
+    public Update record(Progress source, String target, String cause) throws SQLException {
         if ((target == null) == (cause == null)) throw new IllegalArgumentException();
         return Database.transaction(store.db, () -> {
             long tick = runs.clock.now();
@@ -158,13 +171,15 @@ public final class Participation {
             try {
                 run = runs.current(source.run().draft().code(), tick);
             } catch (Rejected closed) {
-                return false;
+                return Update.IGNORED;
             }
             if (run.id() != source.run().id() || run.epoch() != source.run().epoch() || run.state() != State.RUNNING) {
-                return false;
+                return Update.IGNORED;
             }
             var member = member(run.id(), source.player());
-            if (member == null || member.started == null || run.timedOut(member.started)) return false;
+            if (member == null || member.started == null || member.finish != null || run.timedOut(member.started)) {
+                return Update.IGNORED;
+            }
             int changed;
             if (target != null) {
                 changed = store.update("""
@@ -172,14 +187,15 @@ public final class Participation {
                         WHERE run_id=? AND player=? AND target=? AND reached_ms IS NULL
                         """, run.elapsed(), run.id(), source.player(), target);
             } else {
-                if (!run.rules().strict()) return false;
+                if (!run.rules().strict()) return Update.IGNORED;
                 changed = store.update("""
                         UPDATE participants SET violation=? WHERE run_id=? AND player=? AND violation IS NULL
                         """, cause, run.id(), source.player());
             }
-            if (changed == 0) return false;
+            if (changed == 0) return Update.IGNORED;
+            Finish finish = target == null ? null : runs.finishes.evaluate(run, source.player(), member.started, target);
             saveClock(run, tick);
-            return true;
+            return new Update(true, finish);
         });
     }
 }

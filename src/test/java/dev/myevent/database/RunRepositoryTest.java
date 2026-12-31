@@ -70,13 +70,13 @@ class RunRepositoryTest {
                 assertThrows(Rejected.class, () -> players.start(a, code));
                 assertThrows(Rejected.class, () -> players.join(a, code, run.id()));
                 assertEquals(ids, players.restore(a).getFirst().progress().assignment().ids());
-                assertTrue(players.record(first, ids.getFirst(), null));
-                assertFalse(players.record(first, ids.getFirst(), null));
+                assertTrue(players.record(first, ids.getFirst(), null).saved());
+                assertFalse(players.record(first, ids.getFirst(), null).saved());
                 assertTrue(players.status(b, code).progress().completed().isEmpty());
                 assertThrows(Rejected.class, () -> repo.change(host, code, "cancel"));
                 repo.change(host, code, "end");
                 assertTrue(players.restore(a).isEmpty());
-                assertFalse(players.record(first, ids.getLast(), null));
+                assertFalse(players.record(first, ids.getLast(), null).saved());
             }
         }
     }
@@ -95,15 +95,15 @@ class RunRepositoryTest {
             drafts.rename(host, code, "New");
             drafts.removePoint(host, code, first.assignment().ids().getLast());
             tick.addAndGet(20_000);
-            assertTrue(repo.players.record(first, first.assignment().ids().getFirst(), null));
-            assertTrue(repo.players.record(first, null, "COMMAND"));
-            assertFalse(repo.players.record(first, null, "PLUGIN"));
+            assertTrue(repo.players.record(first, first.assignment().ids().getFirst(), null).saved());
+            assertTrue(repo.players.record(first, null, "COMMAND").saved());
+            assertFalse(repo.players.record(first, null, "PLUGIN").saved());
             tick.addAndGet(10_000);
             repo.change(host, code, "pause");
             assertThrows(Rejected.class, () -> repo.change(host, code, "pause"));
             assertThrows(Rejected.class, () -> repo.players.join(b, code, run.id()));
             assertThrows(Rejected.class, () -> repo.players.start(b, code));
-            assertFalse(repo.players.record(first, first.assignment().ids().getLast(), null));
+            assertFalse(repo.players.record(first, first.assignment().ids().getLast(), null).saved());
             repo.clock.checkpoint(true);
         }
         tick.addAndGet(30_000);
@@ -121,9 +121,9 @@ class RunRepositoryTest {
             var current = resumed.resumed().getFirst();
             assertEquals(1, current.progress().completed().size());
             assertEquals(first.assignment().ids(), current.progress().assignment().ids());
-            assertFalse(repo.players.record(first, first.assignment().ids().getLast(), null));
+            assertFalse(repo.players.record(first, first.assignment().ids().getLast(), null).saved());
             tick.addAndGet(10_000);
-            assertTrue(repo.players.record(current.progress(), first.assignment().ids().getLast(), null));
+            assertTrue(repo.players.record(current.progress(), first.assignment().ids().getLast(), null).saved());
             assertEquals(40_000, repo.owned(host, code).elapsed() - first.started());
             repo.clock.checkpoint(true);
         }
@@ -155,7 +155,7 @@ class RunRepositoryTest {
             var started = repo.players.start(a, code).progress();
             repo.change(host, code, "close");
             assertThrows(Rejected.class, () -> repo.players.join(b, code, run.id()));
-            assertTrue(repo.players.record(started, started.assignment().targetAt(1), null));
+            assertTrue(repo.players.record(started, started.assignment().targetAt(1), null).saved());
             repo.change(host, code, "pause");
             assertThrows(Rejected.class, () -> repo.change(host, second.code(), "launch"));
             assertEquals(State.COMPLETED, repo.change(host, code, "end").state());
@@ -218,7 +218,7 @@ class RunRepositoryTest {
             repo.players.join(a, code, id);
             var progress = repo.players.start(a, code).progress();
             tick.addAndGet(3000);
-            assertFalse(repo.players.record(progress, progress.assignment().targetAt(1), null));
+            assertFalse(repo.players.record(progress, progress.assignment().targetAt(1), null).saved());
             assertTrue(repo.players.restore(a).isEmpty());
             repo.clock.checkpoint(false);
             tick.addAndGet(2000);
@@ -238,11 +238,167 @@ class RunRepositoryTest {
         }
     }
 
+    private Rules goalRules(Goal goal) {
+        return new Rules(Layout.list(5), Mode.STANDARD, Shape.ALL, true, false, true, 2, 0, 50_000, goal);
+    }
+
+    @Test
+    void countLocksEffectiveTimeAndServerOrderOncePerPlayer() throws Exception {
+        long id;
+        Finish locked;
+        try (var db = Database.open(file(), 500)) {
+            var repo = open(db);
+            id = repo.publish(host, "Host", code, goalRules(new Goal.Count(3))).id();
+            repo.players.join(a, code, id);
+            repo.players.join(b, code, id);
+            repo.change(host, code, "launch");
+            tick.addAndGet(500);
+            var pa = repo.players.start(a, code).progress();
+            var pb = repo.players.start(b, code).progress();
+            tick.addAndGet(20_000);
+            for (var p : List.of(pa, pb)) {
+                var first = p.assignment().targetAt(1);
+                assertFalse(repo.players.record(p, "missing", null).saved());
+                assertNull(repo.players.record(p, first, null).finish());
+                assertFalse(repo.players.record(p, first, null).saved());
+                assertNull(repo.players.record(p, p.assignment().targetAt(4), null).finish());
+            }
+            assertTrue(repo.players.record(pb, null, "COMMAND").saved());
+            tick.addAndGet(10_000);
+            repo.change(host, code, "pause");
+            assertFalse(repo.players.record(pa, pa.assignment().targetAt(2), null).saved());
+            tick.addAndGet(30_000);
+            repo.change(host, code, "resume");
+            assertFalse(repo.players.record(pa, pa.assignment().targetAt(2), null).saved());
+            var currentA = repo.players.restore(a).getFirst().progress();
+            var currentB = repo.players.restore(b).getFirst().progress();
+            tick.addAndGet(10_000);
+            locked = repo.players.record(currentA, pa.assignment().targetAt(2), null).finish();
+            assertEquals(new Finish(1, 40_500, 40_000, pa.assignment().targetAt(2), ""), locked);
+            var second = repo.players.record(currentB, pb.assignment().targetAt(5), null).finish();
+            assertEquals(2, second.sequence());
+            assertEquals(locked.elapsed(), second.elapsed());
+            assertEquals("COMMAND", repo.players.status(b, code).progress().violation());
+            assertFalse(repo.players.record(currentA, pa.assignment().targetAt(3), null).saved());
+            assertFalse(repo.players.record(currentA, null, "PLUGIN").saved());
+            assertNull(repo.players.status(a, code).progress().violation());
+            assertEquals(3, repo.players.status(a, code).progress().completed().size());
+            repo.change(host, code, "pause");
+            assertTrue(repo.change(host, code, "resume", Set.of(a, b)).resumed().isEmpty());
+            repo.clock.checkpoint(true);
+        }
+        try (var db = Database.open(file(), 500)) {
+            var repo = open(db);
+            repo.clock.recover();
+            tick.addAndGet(80_000);
+            assertTrue(repo.players.restore(a).isEmpty());
+            assertEquals(40_000, repo.players.status(a, code).progress().elapsed());
+            repo.change(host, code, "end");
+            assertEquals(locked, repo.players.result(a, code, id));
+            assertThrows(Rejected.class, () -> repo.players.result(host, code, id));
+            assertThrows(Rejected.class, () -> repo.players.result(a, new EventCode("123456"), id));
+            var next = repo.publish(host, "Host", code, goalRules(new Goal.Count(1)));
+            assertThrows(Rejected.class, () -> repo.players.result(a, code, next.id()));
+            assertEquals(locked, repo.players.result(a, code, id));
+        }
+    }
+
+    @Test
+    void patternUsesPersonalSlotsAndRollsBackFailedFinishWithFinalHit() throws Exception {
+        var goal = PositionGroups.expand(null, "1,3,5+2,3,4");
+        Progress progress;
+        try (var db = Database.open(file(), 500)) {
+            var repo = open(db);
+            var run = repo.publish(host, "Host", code, goalRules(goal));
+            repo.players.join(a, code, run.id());
+            repo.change(host, code, "launch");
+            progress = repo.players.start(a, code).progress();
+            for (int slot : List.of(1, 2, 4, 5)) {
+                assertNull(repo.players.record(progress, progress.assignment().targetAt(slot), null).finish());
+            }
+            repo.clock.checkpoint(true);
+        }
+        try (var db = Database.open(file(), 500); var sql = db.createStatement()) {
+            var repo = open(db);
+            repo.clock.recover();
+            var p = repo.players.restore(a).getFirst().progress();
+            assertEquals(goal, p.run().rules().goal());
+            assertEquals(progress.assignment().ids(), p.assignment().ids());
+            String last = p.assignment().targetAt(3);
+            sql.executeUpdate("""
+                    CREATE TRIGGER fail_finish BEFORE INSERT ON finishes
+                    BEGIN SELECT RAISE(ABORT, 'test failure'); END
+                    """);
+            assertThrows(SQLException.class, () -> repo.players.record(p, last, null));
+            assertFalse(repo.players.status(a, code).progress().completed().contains(last));
+            assertNull(repo.players.status(a, code).progress().finish());
+            sql.executeUpdate("DROP TRIGGER fail_finish");
+            var finish = repo.players.record(p, last, null).finish();
+            assertEquals("1,2", finish.matchedGroups());
+            assertEquals(1, finish.sequence());
+            assertFalse(repo.players.record(p, last, null).saved());
+            assertEquals(finish, repo.players.result(a, code, p.run().id()));
+            assertThrows(SQLException.class, () -> sql.executeUpdate("INSERT INTO finishes SELECT * FROM finishes"));
+        }
+    }
+
+    @Test
+    void publicationChecksAssignedSizeAndExpiredPlayersCannotFinish() throws Exception {
+        try (var db = Database.open(file(), 500)) {
+            var repo = open(db);
+            for (var rule : List.of(new Goal.Count(6), PositionGroups.expand(null, "1,6"))) {
+                assertEquals("invalidGoal", assertThrows(Rejected.class,
+                        () -> repo.publish(host, "Host", code, goalRules(rule))).getMessage());
+            }
+            var run = repo.publish(host, "Host", code, goalRules(new Goal.Count(1)));
+            repo.players.join(a, code, run.id());
+            repo.change(host, code, "launch");
+            var p = repo.players.start(a, code).progress();
+            tick.addAndGet(50_000);
+            assertFalse(repo.players.record(p, p.assignment().targetAt(1), null).saved());
+            assertNull(repo.players.status(a, code).progress().finish());
+        }
+    }
+
+    @Test
+    void v3RollsBackOnSchemaConflictAndNeverInventsACondition() throws Exception {
+        try (var db = Database.open(file(), 500); var sql = db.createStatement()) {
+            var repo = open(db);
+            var run = repo.publish(host, "Host", code, rules(Mode.ALL));
+            repo.players.join(a, code, run.id());
+            repo.change(host, code, "launch");
+            var p = repo.players.start(a, code).progress();
+            for (var id : p.assignment().ids()) assertTrue(repo.players.record(p, id, null).saved());
+            repo.change(host, code, "pause");
+            sql.executeUpdate("DROP TABLE finishes");
+            sql.executeUpdate("DROP TABLE run_conditions");
+            sql.executeUpdate("CREATE TABLE finishes(existing TEXT)");
+            sql.executeUpdate("PRAGMA user_version=3");
+        }
+        assertThrows(SQLException.class, () -> Database.open(file(), 500));
+        try (var db = DriverManager.getConnection("jdbc:sqlite:" + file()); var sql = db.createStatement()) {
+            try (var version = sql.executeQuery("PRAGMA user_version")) {
+                assertTrue(version.next());
+                assertEquals(3, version.getInt(1));
+            }
+            assertThrows(SQLException.class, () -> sql.executeQuery("SELECT * FROM run_conditions"));
+            sql.executeUpdate("DROP TABLE finishes");
+        }
+        try (var db = Database.open(file(), 500)) {
+            var status = open(db).players.status(a, code);
+            assertEquals(State.PAUSED, status.run().state());
+            assertEquals(Goal.NONE, status.run().rules().goal());
+            assertEquals(6, status.progress().completed().size());
+            assertNull(status.progress().finish());
+        }
+    }
+
     @Test
     void migrationFromV2IsAtomicAndPreservesLocations() throws Exception {
         try (var db = Database.open(file(), 500); var sql = db.createStatement()) {
             open(db);
-            for (String table : List.of("assignments", "participants", "invitations", "run_targets", "run_history", "runs")) {
+            for (String table : List.of("finishes", "run_conditions", "assignments", "participants",
+                    "invitations", "run_targets", "run_history", "runs")) {
                 sql.executeUpdate("DROP TABLE " + table);
             }
             sql.executeUpdate("PRAGMA user_version=2");

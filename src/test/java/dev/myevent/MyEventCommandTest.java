@@ -256,6 +256,55 @@ class MyEventCommandTest {
     }
 
     @Test
+    void completionCommandsValidateAndReportOnlyThePlayersOwnResult() throws Exception {
+        var host = server.addPlayer("Owner");
+        var runner = server.addPlayer("Runner");
+        host.setLocale(Locale.US);
+        runner.setLocale(Locale.US);
+        String created = "Database starting";
+        for (int i = 0; i < 100 && created.startsWith("Database starting"); i++) {
+            created = run(host, "create Check");
+            Thread.sleep(10);
+        }
+        String code = created.substring(1, 7);
+        run(host, "point tool");
+        select(host, 0, Action.LEFT_CLICK_BLOCK);
+        run(host, "point sphere " + code + " 1 Secret");
+        String publish = "publish " + code + " ";
+        for (String bad : List.of("set", "set 0", "set 1 pattern 1", "pattern 1+1", "pattern rows",
+                "list 1 pattern columns", "pattern 1,1", "set 2 set 1")) {
+            assertTrue(run(host, publish + bad).startsWith("/myevent publish"), bad);
+        }
+        assertTrue(run(host, publish + "set 2").contains("exceeds"));
+        assertTrue(run(host, publish + "pattern 2").contains("exceeds"));
+        var published = run(host, publish + "pattern 1");
+        assertTrue(published.contains("Complete any one group"), published);
+        String id = published.split("#")[1].split(" ")[0];
+        var preview = run(runner, "join " + code);
+        assertTrue(preview.contains("Complete any one group"));
+        assertFalse(preview.contains("Secret"));
+        assertNotNull(runner.nextComponentMessage());
+        assertTrue(run(runner, "join " + code + " confirm").contains("Joined"));
+        assertTrue(run(host, "launch " + code).contains("RUNNING"));
+        var from = new Location(runner.getWorld(), -2, 64.5, 0.5);
+        var to = new Location(runner.getWorld(), 2, 64.5, 0.5);
+        runner.setLocation(from);
+        assertTrue(run(runner, "start " + code).contains("RUNNING"));
+        assertNotNull(runner.nextComponentMessage());
+        assertNotNull(runner.nextComponentMessage());
+        server.getPluginManager().callEvent(new PlayerMoveEvent(runner, from, to));
+        assertTrue(awaitMessage(runner, "hit").contains("Reached Secret"));
+        String message = awaitMessage(runner, "finish");
+        assertTrue(message.contains("Completed groups 1"), message);
+        assertTrue(run(host, "end " + code).contains("COMPLETED"));
+        String result = "result " + code + " " + id;
+        assertTrue(run(host, result).startsWith("No finish"));
+        assertEquals(message, run(runner, result));
+        runner.addAttachment(plugin, "myevent.join", false);
+        assertTrue(run(runner, result).contains("permission"));
+    }
+
+    @Test
     void invalidConfigIsRejected() {
         YamlConfiguration config = new YamlConfiguration();
         config.setDefaults(plugin.getConfig());

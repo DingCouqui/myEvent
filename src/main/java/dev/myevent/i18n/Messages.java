@@ -1,6 +1,7 @@
 package dev.myevent.i18n;
 
 import dev.myevent.config.Settings;
+import dev.myevent.domain.Run;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
@@ -53,6 +54,14 @@ public final class Messages {
 
     public void send(CommandSender sender, String key, Map<String, String> args) {
         sender.sendMessage(net.kyori.adventure.text.Component.text(render(forSender(sender), key, args)));
+    }
+
+    public void finish(Player player, String code, long runId, Run.Finish finish) {
+        var lang = forSender(player);
+        String reason = finish.matchedGroups().isEmpty() ? lang.getProperty("metCount")
+                : render(lang, "metGroups", Map.of("groups", finish.matchedGroups()));
+        send(player, "finished", Map.of("code", code, "id", "" + runId,
+                "elapsed", "" + finish.elapsed(), "target", finish.target(), "reason", reason));
     }
 
     public static String render(Properties messages, String key, Map<String, String> args) {

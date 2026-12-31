@@ -2,7 +2,7 @@
 
 让普通玩家在 Minecraft Paper 单服里用通用组件自己办活动。目标是从空白活动搭出「任选三处打卡」或随机 5×5 Bingo，玩法名称不参与程序判定。
 
-**当前版本 0.1.0-SNAPSHOT · M3 正式场次。** 可发布活动、邀请玩家、确认报名、开始计时、记录打卡、暂停和复办。进度及实际分配可跨重启恢复。尚不判定完赛、排名或发奖。无需 Vault 或 myVoucher。
+**当前版本 0.1.0-SNAPSHOT · M4 完赛条件。** 主持人可以按打卡数量或位置组合设置完赛条件。每场每人只记录首次达标的用时，重启保留成绩。排名和发奖留待后续版本。无需 Vault 或 myVoucher。
 
 ## 在测试服试用
 
@@ -13,7 +13,7 @@
 .\gradlew.bat build
 ```
 
-停服后把 `build/libs/myEvent-0.1.0-SNAPSHOT.jar` 放进 `plugins/`。启动后确认出现 `[myEvent] SQLite ready: schemaVersion=3`。以普通玩家身份输入 `/myevent create 主城探索`，记下系统生成的编号。以下以 `0K7M2Q` 为例。
+停服后把 `build/libs/myEvent-0.1.0-SNAPSHOT.jar` 放进 `plugins/`。启动后确认出现 `[myEvent] SQLite ready: schemaVersion=4`。以普通玩家身份输入 `/myevent create 主城探索`，记下系统生成的编号。以下以 `0K7M2Q` 为例。
 
 | 命令 | 行为 | 权限（默认开放） |
 | --- | --- | --- |
@@ -76,14 +76,31 @@
 ### 发布参数
 
 ```text
-/myevent publish <编号> [list <数量>|grid] [sphere|box] [shared|individual] [strict] [invite] [early] [capacity <人数>] [duration <秒>] [personal <秒>]
+/myevent publish <编号> [list <数量>|grid] [sphere|box] [shared|individual] [strict] [invite] [early] [capacity <人数>] [duration <秒>] [personal <秒>] [set <数量>|pattern <位置组>]
 ```
 
 - 不指定布局时按名称顺序分配全部符合条件的地点。指定 `list` 或 5×5 的 `grid` 时，默认全场共享无放回抽样、每人独立洗牌。加 `shared` 共用顺序，或加 `individual` 各自抽取和洗牌。可用 `sphere` 或 `box` 过滤，数量不足拒绝发布。
-- `strict` 记录首次传送违规，下车和离床除外。任何模式下传送都不触发打卡。当前场次无奖励，打完全部地点也不会自动判定完赛。
+- `strict` 记录首次传送违规，下车和离床除外。任何模式下传送都不触发打卡。严格模式保留完赛记录，排名和奖品尚未开放。
 - `invite` 限邀请报名。发布后用 `/myevent invite 0K7M2Q <在线玩家名或UUID>` 添加本场邀请。主持人可直接报名。确认命令为 `/myevent join 0K7M2Q confirm <场次ID>`，手动省略 ID 时确认最近一次有效预览。换场或断线后须重新预览。
 - `early` 只允许开赛前报名。默认容量为 100 人。整场时限 `duration` 从开赛算，个人时限 `personal` 从个人开始算，默认均不限时。时限和人数须为正整数。整场到期停止接受报名与打卡，后台定期标记完成。个人超时只停止该玩家打卡。
 - 例如 `/myevent publish 0K7M2Q grid sphere shared invite duration 3600 personal 900` 要求至少 25 个球形地点。受邀者共用同一张网格，全场一小时，每人最多 15 分钟。
+
+## M4 设置完赛条件
+
+在发布命令中选择一个完赛条件。省略条件会沿用 M3 的行为，只记录打卡进度。报名预览会展示规则，个人开始后才揭晓目标。
+
+| 发布命令 | 达标方式 |
+| --- | --- |
+| `/myevent publish 0K7M2Q set 3` | 保留全部地点，任意打卡 3 个不同目标即完赛。草稿有 8 个地点时即为 8 选 3 |
+| `/myevent publish 0K7M2Q list 8 set 3` | 先随机分配 8 个地点，再从个人分配中完成任意 3 个 |
+| `/myevent publish 0K7M2Q list 8 pattern 1,2,6+3,5,8` | 完成位置 1、2、6，或者完成位置 3、5、8。两组之间可以共享位置 |
+| `/myevent publish 0K7M2Q grid pattern rows+columns+diagonals` | 用 5 行、5 列、2 条对角线生成 12 组，完成任意一组即完赛 |
+
+位置按个人列表或网格从 1 开始编号。网格从左到右逐行编号，中心为 13。逗号连接一组内的必需位置，`+` 分隔可任选的组，表达式中不加空格。网格支持 `rows`、`columns`、`main`（主对角线）、`anti`（副对角线）和 `diagonals`（两条对角线）。例如 `pattern rows+1,7,8` 同时接受任一整行或自定义的一组位置。
+
+阈值和位置不得超过实际分配数量。位置组不得为空、组内不得重复位置、各组不能完全相同。每条规则最多 64 组，累计最多引用 1024 个位置。打卡顺序不限，重复打卡不计数。
+
+首次达标后个人用时和进度锁定，其他玩家可以继续比赛。一次命中多组时只产生一条成绩，列出所有命中组的编号。当前场次用 `/myevent status 0K7M2Q` 查看进度。场次结束或复办后，用 `/myevent result 0K7M2Q 6` 查看自己的第 6 场成绩，编号和场次 ID 请换成实际值。此命令使用 `myevent.join` 权限。
 
 ## 配置与数据
 
@@ -95,7 +112,7 @@
 | --- | --- |
 | [产品规则](docs/PRD.md) | 组合玩法、分享编号、报名、暂停和奖品 |
 | [架构与数据](docs/ARCHITECTURE.md) | 组件、空间索引、线程与恢复 |
-| [数据库](docs/DATABASE.md) | V1–V3 表结构、迁移、事务和恢复检查 |
+| [数据库](docs/DATABASE.md) | V1–V4 表结构、迁移、事务和恢复检查 |
 | [开发顺序](docs/TASKS.md) | M0–M7 交付与验收条件 |
 | [测试计划](docs/TEST_PLAN.md) | 已验证范围与待执行用例 |
 | [术语](GLOSSARY.md) · [开发规范](AGENTS.md) · [变更记录](docs/CHANGELOG.md) | 领域语言与协作流程 |

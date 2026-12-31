@@ -4,7 +4,7 @@
 
 ## 迁移与数据
 
-[Database.java](../src/main/java/dev/myevent/database/Database.java) 在事务中用 `PRAGMA user_version` 管理版本。版本 0 创建表、索引并升至 1，版本 1 校验旧列后追加 checkpoints 并升至 2，版本 2 追加 [V3 场次表](../src/main/java/dev/myevent/database/RunSchema.java)和索引。版本 3 启动时复核必需列。整个升级在同一事务完成，M0 草稿初始地点列表为空。未知版本或迁移失败时关闭连接并禁用插件。后续变更应添加新版本，禁止直接清空旧库。
+[Database.java](../src/main/java/dev/myevent/database/Database.java) 在事务中用 `PRAGMA user_version` 管理版本。版本 0 创建表、索引并升至 1，版本 1 校验旧列后追加 checkpoints 并升至 2，版本 2 追加 [V3 场次表](../src/main/java/dev/myevent/database/RunSchema.java)和索引。版本 3 追加 [V4 条件与完赛表](../src/main/java/dev/myevent/database/FinishSchema.java)，版本 4 启动时复核必需列。整个升级在同一事务完成，M0 草稿初始地点列表为空。未知版本或迁移失败时关闭连接并禁用插件。后续变更应添加新版本，禁止直接清空旧库。
 
 | 表 | 约束与用途 |
 | --- | --- |
@@ -32,6 +32,19 @@
 [Participation](../src/main/java/dev/myevent/repository/Participation.java) 在确认事务里重查当前场次、邀请、报名窗口、容量及已有记录，写入报名与个人有序 ID。重连按位置顺序读取，既不重新抽取也不重新洗牌。只有个人开始后才对玩家返回目标。打卡和违规另验场次 ID、状态代次、个人开始时间和时限，同一事务同步检查点。
 
 [RunClock](../src/main/java/dev/myevent/repository/RunClock.java) 用 elapsed_ms 保存累计有效时间，anchor_ms 仅对当前进程的单调时钟有效。运行中每 100 个服务器刻提交检查点，开始、打卡、违规、切换状态和正常停服也会保存时间。停服或暂停清空锚点，重启仅为 RUNNING 场次建立新的锚点。停服前未清空的运行锚点触发 UNCLEAN_RECOVERY 记录和警告。恢复时不补算最后检查点之后的时间，服务器延迟和队列积压会放大误差，不能把检查周期当作误差上限。
+
+## V4 条件与成绩
+
+| 表 | 约束与用途 |
+| --- | --- |
+| run_conditions | 每场至多一行。threshold 为正整数或 position_groups 为显式位置集合，二选一。没有行时只记进度。升级时不给旧场次添加条件或补发成绩 |
+| finishes | 以 (run_id, player) 为主键，(run_id, sequence) 唯一。引用冻结条件和个人分配中的最后一个目标。保存达标时的场次有效时间 finished_ms、个人用时 elapsed_ms、最后目标 target 和全部命中组号 matched_groups |
+
+位置编码在组内按数字升序，用逗号分隔，组间用 `+` 分隔并保留声明顺序。例如 `1,2,6+3,5,8` 有两组，若命中第二组则 matched_groups 为 `2`。数量达标时该字段为空字符串。网格工具只在发布前展开，读库时不重新生成形状。
+
+[FinishStore](../src/main/java/dev/myevent/repository/FinishStore.java) 在同一 IMMEDIATE 事务内用当前场次最大 sequence 加一分配达标顺序。身份、状态、代次、时限和是否已完赛均在写进度前复核。成绩插入失败会回滚触发它的打卡。个人用时等于 finished_ms 减 participants.started_ms，finished_ms 与最后目标的 reached_ms 相同。sequence 用于记录处理先后，后续排名另算。
+
+恢复后可用 `/myevent result <活动编号> <场次ID>` 复核本人历史结果。查询同时匹配活动、场次与当前玩家 UUID，结果不随复办、结束或草稿软删除而改变。
 
 ## 备份和恢复
 

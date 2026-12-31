@@ -130,17 +130,25 @@ public final class RunTracker implements Listener {
 
     private void record(Player player, Entry entry, String target, String cause) {
         worker.submitRun(repo -> repo.players.record(entry.progress, target, cause))
-                .whenComplete((saved, error) -> plugin.onServer(() -> {
+                .whenComplete((update, error) -> plugin.onServer(() -> {
                     if (error != null) {
                         plugin.getLogger().log(Level.SEVERE, "Could not save progress", error);
                         if (current(entry)) {
                             messages.send(player, "runWriteFailed");
                             restore(player);
                         }
-                    } else if (saved && player.isOnline()) {
-                        messages.send(player, target == null ? "runViolation" : "runHit", Map.of(
-                                "code", entry.progress.run().draft().code().value(),
-                                "value", target == null ? cause : target));
+                    } else if (update.saved()) {
+                        var run = entry.progress.run();
+                        if (update.finish() != null && current(entry)) {
+                            var sessions = active.get(entry.progress.player());
+                            sessions.remove(run.id());
+                            if (sessions.isEmpty()) active.remove(entry.progress.player());
+                        }
+                        if (!player.isOnline()) return;
+                        String code = run.draft().code().value();
+                        messages.send(player, target == null ? "runViolation" : "runHit",
+                                Map.of("code", code, "value", target == null ? cause : target));
+                        if (update.finish() != null) messages.finish(player, code, run.id(), update.finish());
                     }
                 }));
     }

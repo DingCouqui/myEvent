@@ -23,7 +23,8 @@ public final class RunRepository {
     }
 
     private static final String CURRENT = """
-            SELECT r.*, e.code, e.owner_uuid, v.name FROM runs r
+            SELECT r.*, e.code, e.owner_uuid, v.name, c.run_id AS condition_id, c.threshold, c.position_groups
+            FROM runs r LEFT JOIN run_conditions c ON c.run_id=r.id
             JOIN events e ON e.id=r.event_id
             JOIN event_versions v ON v.event_id=r.event_id AND v.version=r.version
             WHERE r.state IN ('PUBLISHED','RUNNING','PAUSED')
@@ -33,6 +34,7 @@ public final class RunRepository {
     private final int maxPoints;
     private final RandomGenerator random;
     final RunStore store;
+    final FinishStore finishes;
     public final RunClock clock;
     public final Participation players;
 
@@ -43,6 +45,7 @@ public final class RunRepository {
         this.maxPoints = maxPoints;
         this.random = random;
         store = new RunStore(db);
+        finishes = new FinishStore(store);
         clock = new RunClock(store, ticks);
         players = new Participation(this, random);
     }
@@ -50,10 +53,12 @@ public final class RunRepository {
     private Run read(ResultSet row, long tick) throws SQLException {
         var draft = new Draft(UUID.fromString(row.getString("event_id")), UUID.fromString(row.getString("owner_uuid")),
                 new EventCode(row.getString("code")), row.getInt("version"), row.getString("name"));
-        var rules = new Rules(new Layout(row.getInt("rows"), row.getInt("cols")),
+        var layout = new Layout(row.getInt("rows"), row.getInt("cols"));
+        var rules = new Rules(layout,
                 Mode.valueOf(row.getString("mode")), Shape.valueOf(row.getString("shape")),
                 row.getBoolean("strict"), row.getBoolean("private"), row.getBoolean("late"),
-                row.getInt("capacity"), row.getLong("duration_ms"), row.getLong("personal_ms"));
+                row.getInt("capacity"), row.getLong("duration_ms"), row.getLong("personal_ms"),
+                FinishStore.readGoal(row, layout));
         State state = State.valueOf(row.getString("state"));
         long elapsed = row.getLong("elapsed_ms");
         if (state == State.RUNNING) elapsed += tick - row.getLong("anchor_ms");
@@ -100,7 +105,12 @@ public final class RunRepository {
             }
             if (layout.size() > points.size()) throw new Rejected("runPoints");
             var frozen = new Rules(layout, rules.mode(), rules.shape(), rules.strict(), rules.inviteOnly(),
-                    rules.late(), rules.capacity(), rules.duration(), rules.personal());
+                    rules.late(), rules.capacity(), rules.duration(), rules.personal(), rules.goal());
+            try {
+                frozen.goal().validate(layout);
+            } catch (IllegalArgumentException invalid) {
+                throw new Rejected("invalidGoal");
+            }
             List<String> targets;
             try {
                 targets = frozen.prepare(points, random).ids();
@@ -116,6 +126,7 @@ public final class RunRepository {
                     frozen.personal(), System.currentTimeMillis());
             long id = store.count("SELECT last_insert_rowid()");
             store.saveTargets(id, null, targets);
+            finishes.saveGoal(id, frozen.goal());
             clock.audit(id, "PUBLISHED", 0);
             return current(code, clock.now());
         });

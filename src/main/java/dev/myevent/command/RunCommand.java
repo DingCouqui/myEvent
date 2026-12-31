@@ -3,6 +3,8 @@ package dev.myevent.command;
 import dev.myevent.MyEventPlugin;
 import dev.myevent.database.DraftWorker;
 import dev.myevent.domain.EventCode;
+import dev.myevent.domain.Goal;
+import dev.myevent.domain.PositionGroups;
 import dev.myevent.domain.Run;
 import dev.myevent.i18n.Messages;
 import dev.myevent.listener.RunTracker;
@@ -27,7 +29,7 @@ import java.util.logging.Level;
 
 public final class RunCommand implements Listener {
     static final List<String> MANAGE = List.of("publish", "share", "invite", "launch", "close", "pause", "resume", "cancel", "end");
-    static final List<String> PLAY = List.of("join", "start", "status");
+    static final List<String> PLAY = List.of("join", "start", "status", "result");
     private record Preview(EventCode code, long run, long until) {}
 
     private final MyEventPlugin plugin;
@@ -83,7 +85,15 @@ public final class RunCommand implements Listener {
                 previews.remove(id);
                 submit(player, repo -> repo.players.join(id, code, preview.run), run ->
                         messages.send(player, "joined", Map.of("code", code.value(), "id", "" + run.id())));
-            } else if (args.length != 2 || action.equals("invite")) {
+            } else if (action.equals("result") && args.length == 3) {
+                long runId = Long.parseLong(args[2]);
+                if (runId < 1) throw new IllegalArgumentException();
+                submit(player, repo -> repo.players.result(id, code, runId), finish -> {
+                    if (player.isOnline() && player.hasPermission("myevent.join")) {
+                        messages.finish(player, code.value(), runId, finish);
+                    }
+                });
+            } else if (args.length != 2 || action.equals("invite") || action.equals("result")) {
                 messages.send(player, "runUsage");
             } else if (action.equals("join") || action.equals("status")) {
                 long now = System.nanoTime();
@@ -141,12 +151,25 @@ public final class RunCommand implements Listener {
         var rules = run.rules();
         var lang = messages.forSender(player);
         String limit = rules.duration() == 0 ? "∞" : "" + (rules.duration() - run.elapsed() + 999) / 1000;
-        messages.send(player, "runInfo", Map.of("code", run.draft().code().value(), "name", run.draft().name(),
-                "id", "" + run.id(), "version", "" + run.draft().version(), "host", run.host(),
-                "state", run.state().name(), "remaining", limit,
-                "personal", rules.personal() == 0 ? "∞" : "" + rules.personal() / 1000,
-                "policy", Messages.render(lang, rules.strict() ? "strictPolicy" : "normalPolicy", Map.of()),
-                "capacity", "" + rules.capacity()));
+        String goal = switch (rules.goal()) {
+            case Goal.None ignored -> lang.getProperty("progressOnly");
+            case Goal.Count count -> Messages.render(lang, "countGoal", Map.of("count", "" + count.minimum()));
+            case Goal.Pattern pattern -> Messages.render(lang, "patternGoal",
+                    Map.of("groups", PositionGroups.encode(pattern).replace("+", " / ")));
+        };
+        var fields = new HashMap<String, String>();
+        fields.put("code", run.draft().code().value());
+        fields.put("name", run.draft().name());
+        fields.put("id", "" + run.id());
+        fields.put("version", "" + run.draft().version());
+        fields.put("host", run.host());
+        fields.put("state", run.state().name());
+        fields.put("remaining", limit);
+        fields.put("personal", rules.personal() == 0 ? "∞" : "" + rules.personal() / 1000);
+        fields.put("policy", lang.getProperty(rules.strict() ? "strictPolicy" : "normalPolicy"));
+        fields.put("capacity", "" + rules.capacity());
+        fields.put("goal", goal);
+        messages.send(player, "runInfo", fields);
     }
 
     private void show(Player player, Participation.Status status) {
@@ -158,9 +181,13 @@ public final class RunCommand implements Listener {
             return;
         }
         messages.send(player, "runProgress", Map.of("count", "" + progress.completed().size(),
-                "total", "" + progress.assignment().ids().size(), "elapsed", "" + (status.run().elapsed() - progress.started()),
+                "total", "" + progress.assignment().ids().size(), "elapsed", "" + progress.elapsed(),
                 "cause", progress.violation() == null ? "—" : progress.violation()));
-        if (status.run().timedOut(progress.started())) messages.send(player, "timedOut");
+        if (progress.finish() != null) {
+            messages.finish(player, status.run().draft().code().value(), status.run().id(), progress.finish());
+        } else if (status.run().timedOut(progress.started())) {
+            messages.send(player, "timedOut");
+        }
         PointCommand.showAssignment(messages, player, progress.assignment(), progress.completed());
     }
 
