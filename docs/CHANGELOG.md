@@ -1,5 +1,10 @@
 # 变更记录
 
+## 0.1.0-SNAPSHOT · myBASIC 定点计时
+
+- 新增 `ON LEAVE`、`START TIMER`、`STOP TIMER` 与 `RANK BY TIMER ASC` 固定组合。支持待跑、个人限时、断线恢复和同段 0 毫秒完赛。
+- 整理[指令手册](COMMANDS.md)和[定点计时教程](MYBASIC_TUTORIAL.md)，明确普通规则与定点计时的个人时钟起点。
+
 ## 0.1.0-SNAPSHOT · M7
 
 - 完成 [Paper 多人联测与故障演练](M7.md)。新增五组重复启动结算测试、隔离实服复验工具和 34 个采样窗口。记录集中交付的主线程耗时。正式插件、配置和数据库版本不变。
@@ -64,7 +69,3 @@
 - 提供个人草稿创建、列表、查询、改名、复制、确认删除、权限和中英文消息。
 - 增加六位活动编号、SQLite V1 迁移、名称历史与后台数据库队列。
 - 具体测试范围见[验收记录](TEST_PLAN.md)。尚不支持报名、打卡和奖励。
-
-## myBASIC 定点计时
-
-新增 ON LEAVE、START TIMER、STOP TIMER 与 RANK BY TIMER ASC 固定组合。支持待跑、个人限时、断线恢复和同段 0 毫秒完赛。

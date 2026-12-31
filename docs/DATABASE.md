@@ -42,7 +42,7 @@
 
 位置编码在组内按数字升序，用逗号分隔，组间用 `+` 分隔并保留声明顺序。例如 `1,2,6+3,5,8` 有两组，若命中第二组则 matched_groups 为 `2`。数量达标时该字段为空字符串。网格工具只在发布前展开，读库时不重新生成形状。
 
-[FinishStore](../src/main/java/dev/myevent/repository/FinishStore.java) 在同一 IMMEDIATE 事务内用当前场次最大 sequence 加一分配达标顺序。身份、状态、代次、时限和是否已完赛均在写进度前复核。成绩插入失败会回滚触发它的打卡。个人用时等于 finished_ms 减 participants.started_ms，finished_ms 与最后目标的 reached_ms 相同。sequence 记录达标先后，M5 同毫秒时据此分配有限奖位。
+[FinishStore](../src/main/java/dev/myevent/repository/FinishStore.java) 在同一 IMMEDIATE 事务内用当前场次最大 sequence 加一分配达标顺序。身份、状态、代次、时限和是否已完赛均在写进度前复核。成绩插入失败会回滚触发它的打卡。普通规则用 `finished_ms - participants.started_ms` 计算个人用时。定点计时改为减去位置 1 的 `reached_ms`。两者的 `finished_ms` 都与最后目标的 `reached_ms` 相同。sequence 记录达标先后，M5 同毫秒时据此分配有限奖位。
 
 恢复后可用 `/myevent result <活动编号> <场次ID>` 复核本人历史结果。查询同时匹配活动、场次与当前玩家 UUID，结果不随复办、结束或草稿软删除而改变。
 
@@ -54,7 +54,7 @@ M4.2 使用数据库版本 4。V4 的无条件行、正整数阈值、规范位�
 
 ## V5 奖品与结算
 
-升级不补发旧场次奖品，不改旧分配、条件、计时或成绩。participants 增加可空 display_name，仅用于显示，所有权仍按 UUID 核验。榜单从有效成绩复算，个人耗时可由 finished_ms 减 started_ms 核对。
+升级不补发旧场次奖品，不改旧分配、条件、计时或成绩。participants 增加可空 display_name，仅用于显示，所有权仍按 UUID 核验。榜单从有效成绩复算，按冻结的计时规则核对个人耗时。
 
 | 表 | 记录与约束 |
 | --- | --- |

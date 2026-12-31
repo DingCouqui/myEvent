@@ -114,4 +114,22 @@ PROGRAM Album:DIM V AS SET:ON ENTER Sites:ADD TARGET TO V:END ON:END
 | 预览失效 | 改名、增删地点、保存新版或超时后，重新打开最新草稿并核对 |
 | 导入失败 | 检查主手书与笔是否有内容、是否已经签名，以及是否用了中文标点。错误不会覆盖已保存版本 |
 
-另可使用[离开起点计时示例](MYBASIC.md)，按进入终点时的用时升序排名。v1 不支持循环、嵌套、执行游戏命令或在程序中发奖。时限、传送策略和预存奖励由场次设置管理。继续阅读[完整语法](MYBASIC.md)和[活动命令与奖励说明](../README.md)。
+## 8. 从起点跑到终点
+
+新建一个草稿并选择它。用 `/myevent point tool` 开启铁锭工具，依次在相隔至少 10 格的两处左击方块，每次左击后执行表中对应指令。
+
+| 操作 | 指令 |
+| --- | --- |
+| 保存起点 | `/myevent point sphere 2 place1` |
+| 保存终点 | `/myevent point sphere 2 place2` |
+| 核对两个地点 | `/myevent point list` |
+
+保持默认 ALL 分配。输入以下整行命令，也可以把 `line` 后的源码写入未签名的书与笔，用 `/myevent book` 预览。
+
+```text
+/myevent rule line PROGRAM Race:ON LEAVE place1:START TIMER:END ON:ON ENTER place2:STOP TIMER:COMPLETE:END ON:RANK BY TIMER ASC:END
+```
+
+确认发布后，玩家依次用 `join`、`join confirm` 报名。主持人 `launch` 后，玩家输入 `/myevent start`，先看待跑提示。站进 `place1` 再正常跑出，收到起跑提示后跑进 `place2`。用 `/myevent result 18` 核对个人用时，把 18 换成实际场次 ID。待跑时间不计入成绩，提前进终点无效，折返不重置。详见[定点计时指令示例](COMMANDS.md#离开起点计时)。
+
+v1 不支持循环、嵌套、执行游戏命令或在程序中发奖。时限、传送策略和预存奖励由场次设置管理。继续阅读[完整语法](MYBASIC.md)和[活动命令与奖励说明](COMMANDS.md)。

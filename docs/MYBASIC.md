@@ -1,6 +1,6 @@
 # myBASIC 语言与内部规则模型
 
-**M4.2 已实现 v1 内存编译、命令预览与 V4 兼容。** myBASIC（草案名 MEBASIC）是主持人配置活动的声明式语言。本文规定 v1 接受的全部语法。早期草案用于收集需求，其中的程序不能直接作为兼容性用例。当前可用命令见 [README](../README.md)。
+**M4.2 已实现 v1 内存编译、命令预览与 V4 兼容。** myBASIC（草案名 MEBASIC）是主持人配置活动的声明式语言。本文规定 v1 接受的全部语法。早期草案用于收集需求，其中的程序不能直接作为兼容性用例。当前可用命令见[指令手册](COMMANDS.md)。
 
 第一次编写规则请先看 [myBASIC v1 主持人入门](MYBASIC_TUTORIAL.md)。
 
@@ -74,7 +74,11 @@ END
 下列文法每个引号内的完整语句独占一个分隔段，尖括号表示替换项。标点两侧允许空白，相邻单词必须分隔。方括号为可选，花括号为重复。
 
 ```text
-program   = "PROGRAM <name>" "DIM <set> AS SET" "ON ENTER Sites"
+program   = collection | timer
+timer     = "PROGRAM <name>" "ON LEAVE <from>" "START TIMER" "END ON"
+            "ON ENTER <to>" "STOP TIMER" "COMPLETE" "END ON"
+            "RANK BY TIMER ASC" "END"
+collection = "PROGRAM <name>" "DIM <set> AS SET" "ON ENTER Sites"
             "ADD TARGET TO <set>" [finish] "END ON" "END"
 finish    = "IF <condition> THEN" "COMPLETE" "END IF"
 condition = "COUNT(<set>) >= <n>" | group { "OR" group }
@@ -102,14 +106,14 @@ group     = "ALL(<set>, SLOTS(<n>{,<n>}))"
 
 [主持人命令](../README.md)通过 `rule` 接收输入，BOOK 模式下命令层先按 `|` 切为书页。竖线只用于传输分页，不属于 v1 语法。界面不执行程序名或文本中的任何命令。预览和确认都在数据库工作线程内使用只读的输入快照，编译器本身不访问数据库。
 
-**RulePlan v1** 只描述打卡和达标。既有场次配置继续持有地点、分配策略、布局、移动策略和时限。计划和这些配置共同绑定到同一冻结版本。
+**RulePlan 模型 1** 描述集合打卡和达标。**模型 2** 以 `LEAVE_THEN_ENTER` 触发 `Timer(from,to)`，结果固定为 `FIRST_FINISH`。两者均使用 myBASIC v1 源码。既有场次配置继续持有地点、分配策略、布局、移动策略和时限。计划和这些配置共同绑定到同一冻结版本。
 
 | 字段 | 合法值 | 运行含义 |
 | --- | --- | --- |
-| modelVersion | 1 | 标识内部结构及语义，独立于源码版本和数据库版本 |
-| trigger | FIRST_ASSIGNED_ENTER | 仅消费有效、首次、已分配的地点命中 |
+| modelVersion | 1 或 2 | 标识内部结构及语义，独立于源码版本和数据库版本 |
+| trigger | FIRST_ASSIGNED_ENTER / LEAVE_THEN_ENTER | 模型 1 记录首次进入，模型 2 按顺序记录离开与到达 |
 | progress | DISTINCT_TARGETS_PER_PLAYER_RUN | 使用既有个人打卡事实和目标到位置映射 |
-| goal | None / Count(minimum) / Pattern(groups) | 复用 Goal.validate 和 Goal.evaluate，组内位置升序规范化，组间不重排 |
+| goal | None / Count(minimum) / Pattern(groups) / Timer(from,to) | 复用 Goal.validate 和 Goal.evaluate，组内位置升序规范化，组间不重排 |
 | outcome | PROGRESS_ONLY / FIRST_FINISH | None 仅对应前者，其余仅对应后者，由 goal 派生 |
 
 编译器无权查询任意玩家或改变游戏状态。预览使用模拟数据，不抽取正式分配。发布时服务端重新检查管理权限、UUID 归属和草稿版本，按同版配置重新编译并校验计划。过期预览要求重新确认。源码改动和 GUI 改动不得各自维护一份生效条件。GUI 改写后可按规范格式重新生成等价源码，不保证保留原排版。

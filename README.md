@@ -1,8 +1,10 @@
 # myEvent
 
+[全部指令与参数](docs/COMMANDS.md) · [定点计时操作](docs/COMMANDS.md#离开起点计时) · [myBASIC 教程](docs/MYBASIC_TUTORIAL.md)
+
 让普通玩家在 Minecraft Paper 单服里用通用组件自己办活动。目标是从空白活动搭出「任选三处打卡」或随机 5×5 Bingo，玩法名称不参与程序判定。
 
-**当前版本 0.1.0-SNAPSHOT · M7 已完成隔离服联测。** 主持人可以按打卡数量或位置组合设置完赛条件。每场每人只记录首次达标的用时，重启保留成绩。主持人可预存物品，设置完赛奖和名次奖。无需 Vault 或 myVoucher。
+**当前版本 0.1.0-SNAPSHOT · M7 已完成隔离服联测。** 主持人可以按打卡数量、位置组合或离开起点后到达终点设置完赛条件。每场每人只记录首次达标的用时，重启保留成绩。主持人可预存物品，设置完赛奖和名次奖。无需 Vault 或 myVoucher。
 
 可用原发布命令或 [myBASIC v1](docs/MYBASIC.md) 描述活动规则，二者共用 V4 条件与 V5 奖品记录。V6 支持用 GUI 或书与笔保存活动版本，发布后仍可查阅原文。
 
@@ -121,14 +123,16 @@ V:IF COUNT(V)>=3 THEN:COMPLETE:END IF:END ON:END
 
 ### 发布参数
 
+直接执行 `publish` 按本次命令的参数发布。若要沿用编辑器已保存的完整配置，请在 GUI 中确认发布。参见[发布参数表](docs/COMMANDS.md#发布参数)。
+
 ```text
-/myevent publish <编号> [list <数量>|grid] [sphere|box] [shared|individual] [strict] [invite] [early] [capacity <人数>] [duration <秒>] [personal <秒>] [set <数量>|pattern <位置组>]
+/myevent publish <编号> [list <数量>|grid] [sphere|box] [shared|individual] [strict] [invite] [early] [capacity <人数>] [duration <秒>] [personal <秒>] [set <数量>|pattern <位置组>] [finish <物品>:<数量>] [places <物品>:<数量>,...]
 ```
 
 - 不指定布局时按名称顺序分配全部符合条件的地点。指定 `list` 或 5×5 的 `grid` 时，默认全场共享无放回抽样、每人独立洗牌。加 `shared` 共用顺序，或加 `individual` 各自抽取和洗牌。可用 `sphere` 或 `box` 过滤，数量不足拒绝发布。
 - `strict` 记录首次传送违规，下车和离床除外。任何模式下传送都不触发打卡。严格模式下违规者保留成绩和完赛奖，失去排名和名次奖资格。
 - `invite` 限邀请报名。发布后用 `/myevent invite 0K7M2Q <在线玩家名或UUID>` 添加本场邀请。主持人可直接报名。确认命令为 `/myevent join 0K7M2Q confirm <场次ID>`，手动省略 ID 时确认最近一次有效预览。换场或断线后须重新预览。
-- `early` 只允许开赛前报名。默认容量为 100 人。整场时限 `duration` 从开赛算，个人时限 `personal` 从个人开始算，默认均不限时。时限和人数须为正整数。整场到期停止接受报名与打卡，后台定期标记完成。个人超时只停止该玩家打卡。
+- `early` 只允许开赛前报名。默认容量为 100 人。整场时限 `duration` 从开赛算，个人时限 `personal` 在普通规则下从 `start` 算，定点计时从首次有效离开起点算，默认均不限时。时限和人数须为正整数。整场到期停止接受报名与打卡，后台定期标记完成。个人超时只停止该玩家打卡。
 - 例如 `/myevent publish 0K7M2Q grid sphere shared invite duration 3600 personal 900` 要求至少 25 个球形地点。受邀者共用同一张网格，全场一小时，每人最多 15 分钟。
 
 ## M4 设置完赛条件
@@ -198,6 +202,7 @@ V:IF COUNT(V)>=3 THEN:COMPLETE:END IF:END ON:END
 
 | 资料 | 内容 |
 | --- | --- |
+| [指令手册](docs/COMMANDS.md) | 玩家、主持人及控制台的语法、参数、权限和示例 |
 | [产品规则](docs/PRD.md) | 组合玩法、分享编号、报名、暂停和奖品 |
 | [架构与数据](docs/ARCHITECTURE.md) | 组件、空间索引、线程与恢复 |
 | [数据库](docs/DATABASE.md) | V1–V6 表结构、迁移、事务和恢复检查 |
