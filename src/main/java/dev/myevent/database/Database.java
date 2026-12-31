@@ -48,7 +48,7 @@ public final class Database {
                     createV1(sql);
                     version = 1;
                 }
-                if (version >= 1 && version <= 5) {
+                if (version >= 1 && version <= 6) {
                     // Fail during bootstrap rather than on the first player command.
                     sql.executeQuery("SELECT id, owner_uuid, code, state, deleted_at, created_at FROM events LIMIT 0").close();
                     sql.executeQuery("SELECT event_id, version, name, created_at FROM event_versions LIMIT 0").close();
@@ -79,6 +79,8 @@ public final class Database {
                 FinishSchema.verify(sql);
                 if (version < 5) PrizeSchema.create(sql);
                 PrizeSchema.verify(sql);
+                if (version < 6) EditorSchema.create(sql);
+                EditorSchema.verify(sql);
             }
             return null;
         });

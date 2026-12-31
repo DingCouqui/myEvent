@@ -97,6 +97,10 @@ public final class RunCommand implements Listener {
     }
 
     void execute(Player player, String action, String[] args) {
+        execute(player, action, args, null);
+    }
+
+    void execute(Player player, String action, String[] args, RunRepository.Listing listing) {
         if (PrizeCommand.ACTIONS.contains(action)) {
             prizes.execute(player, action, args);
             return;
@@ -133,7 +137,7 @@ public final class RunCommand implements Listener {
             } else if (action.equals("invite") && args.length == 3) {
                 var online = plugin.getServer().getPlayerExact(args[2]);
                 UUID guest = online == null ? UUID.fromString(args[2]) : online.getUniqueId();
-                submit(player, repo -> repo.invite(id, code, guest), run ->
+                submit(player, repo -> { guard(repo, listing); return repo.invite(id, code, guest); }, run ->
                         messages.send(player, "invited", Map.of("player", guest.toString(), "id", "" + run.id())));
             } else if (action.equals("join") && (args.length == 3 || args.length == 4) && args[2].equalsIgnoreCase("confirm")) {
                 var preview = previews.get(id);
@@ -168,7 +172,7 @@ public final class RunCommand implements Listener {
                     submit(player, repo -> repo.players.status(id, code), status -> show(player, status));
                 } else {
                     previews.remove(id);
-                    submit(player, repo -> repo.players.preview(id, code), run -> {
+                    submit(player, repo -> { guard(repo, listing); return repo.players.preview(id, code); }, run -> {
                         if (!player.isOnline() || !player.hasPermission("myevent.join")) return;
                         previews.put(id, new Preview(code, run.id(), System.nanoTime() + 60_000_000_000L));
                         describe(player, run);
@@ -178,14 +182,14 @@ public final class RunCommand implements Listener {
                     });
                 }
             } else if (action.equals("share")) {
-                submit(player, repo -> repo.owned(id, code), run -> {
+                submit(player, repo -> { guard(repo, listing); return repo.owned(id, code); }, run -> {
                     if (!player.isOnline()) return;
                     String command = "/myevent join " + code.value();
                     player.sendMessage(Component.text(Messages.render(messages.forSender(player), "shareRun",
                             Map.of("code", code.value(), "command", command))).clickEvent(ClickEvent.copyToClipboard(command)));
                 });
             } else if (action.equals("start")) {
-                submit(player, repo -> repo.players.start(id, code), active -> {
+                submit(player, repo -> { guard(repo, listing); return repo.players.start(id, code); }, active -> {
                     tracker.activate(active);
                     if (player.isOnline()) show(player, new Participation.Status(active.progress().run(), true, active.progress()));
                 });
@@ -193,7 +197,7 @@ public final class RunCommand implements Listener {
                 Set<UUID> online = action.equals("resume")
                         ? plugin.getServer().getOnlinePlayers().stream().map(Player::getUniqueId).collect(Collectors.toUnmodifiableSet())
                         : Set.of();
-                submit(player, repo -> repo.change(id, code, action, online), change -> {
+                submit(player, repo -> { guard(repo, listing); return repo.change(id, code, action, online); }, change -> {
                     if (!action.equals("close")) tracker.remove(change.run().id());
                     change.resumed().forEach(tracker::activate);
                     if ((action.equals("end") || action.equals("cancel")) && !change.run().rules().prizes().items().isEmpty()) {
@@ -210,7 +214,11 @@ public final class RunCommand implements Listener {
         }
     }
 
-    private String describeGoal(Player player, Goal goal) {
+    private void guard(RunRepository repo, RunRepository.Listing listing) throws java.sql.SQLException {
+        if (listing != null) repo.requireCurrent(listing.code(), listing.id(), listing.epoch());
+    }
+
+    String describeGoal(Player player, Goal goal) {
         var lang = messages.forSender(player);
         return switch (goal) {
             case Goal.None ignored -> lang.getProperty("progressOnly");
@@ -220,7 +228,7 @@ public final class RunCommand implements Listener {
         };
     }
 
-    private void describe(Player player, Run run) {
+    void describe(Player player, Run run) {
         if (!player.isOnline()) return;
         var rules = run.rules();
         var lang = messages.forSender(player);
@@ -239,6 +247,7 @@ public final class RunCommand implements Listener {
         fields.put("goal", describeGoal(player, rules.goal()));
         fields.put("prizes", prizes.describe(player, rules.prizes()));
         messages.send(player, "runInfo", fields);
+        if (!run.description().isEmpty()) player.sendMessage(Component.text(run.description()));
     }
 
     private void show(Player player, Participation.Status status) {

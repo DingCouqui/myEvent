@@ -3,6 +3,7 @@ package dev.myevent.repository;
 import dev.myevent.database.Database;
 import dev.myevent.domain.Draft;
 import dev.myevent.domain.EventCode;
+import dev.myevent.domain.EditorConfig;
 import dev.myevent.domain.Goal;
 import dev.myevent.domain.Run;
 import dev.myevent.domain.Run.*;
@@ -28,8 +29,10 @@ public final class RunRepository {
     }
 
     private static final String CURRENT = """
-            SELECT r.*, e.code, e.owner_uuid, v.name, c.run_id AS condition_id, c.threshold, c.position_groups
+            SELECT r.*, e.code, e.owner_uuid, v.name, c.run_id AS condition_id, c.threshold, c.position_groups,
+                   rp.model,rp.trigger_kind,rp.progress,rp.outcome,rp.goal,rp.description
             FROM runs r LEFT JOIN run_conditions c ON c.run_id=r.id
+            LEFT JOIN run_plans rp ON rp.run_id=r.id
             JOIN events e ON e.id=r.event_id
             JOIN event_versions v ON v.event_id=r.event_id AND v.version=r.version
             WHERE r.state IN ('PUBLISHED','RUNNING','PAUSED')
@@ -85,10 +88,11 @@ public final class RunRepository {
                 row.getBoolean("strict"), row.getBoolean("private"), row.getBoolean("late"),
                 row.getInt("capacity"), row.getLong("duration_ms"), row.getLong("personal_ms"),
                 FinishStore.readPlan(row, layout), settlement.read(row.getLong("id")));
+        EditorStore.verify(row, rules.plan());
         State state = State.valueOf(row.getString("state"));
         long elapsed = row.getLong("elapsed_ms");
         if (state == State.RUNNING) elapsed += tick - row.getLong("anchor_ms");
-        return new Run(row.getLong("id"), draft, row.getString("host_name"), state, row.getInt("epoch"), rules, elapsed);
+        return new Run(row.getLong("id"), draft, row.getString("host_name"), state, row.getInt("epoch"), rules, elapsed, row.getString("description"));
     }
 
     Run current(EventCode code, long tick) throws SQLException {
@@ -127,6 +131,118 @@ public final class RunRepository {
         var plan = BasicCompiler.compile(source, context);
         if (plan.goal() instanceof Goal.None && !options.prizes().items().isEmpty()) throw new Rejected("prizeGoal");
         return new Preview(context, options.bind(context.layout(), plan), source);
+    }
+
+    public Draft point(UUID owner, EventCode code, int version, dev.myevent.domain.Checkpoint point,
+                       String remove, int limit) throws SQLException {
+        var draft = drafts.find(owner, code).orElseThrow(DraftRepository.MissingDraft::new);
+        if (draft.version() != version) throw new Rejected("basicStale");
+        return point == null ? drafts.removePoint(owner, code, remove) : drafts.addPoint(owner, code, point, limit);
+    }
+
+    public record Sheet(DraftRepository.Snapshot snapshot, EditorConfig config) {}
+    public record Review(int version, EditorConfig before, EditorConfig after) {}
+
+    public Sheet sheet(UUID owner, EventCode code) throws SQLException {
+        var snapshot = drafts.snapshot(owner, code);
+        return new Sheet(snapshot, EditorStore.read(store, snapshot.draft()));
+    }
+
+    public EditorConfig history(UUID owner, EventCode code, int version) throws SQLException {
+        Draft current = drafts.find(owner, code).orElseThrow(DraftRepository.MissingDraft::new);
+        var past = store.query("SELECT name FROM event_versions WHERE event_id=? AND version=?",
+                row -> new Draft(current.id(), owner, code, version, row.getString(1)), current.id(), version)
+                .stream().findFirst().orElseThrow(() -> new Rejected("noSource"));
+        var config = EditorStore.read(store, past);
+        if (config == null) throw new Rejected("noSource");
+        return config;
+    }
+
+    public Source runSource(UUID owner, EventCode code, long run) throws SQLException {
+        return store.query("""
+                SELECT rp.input,rp.source,rp.language FROM run_plans rp JOIN runs r ON r.id=rp.run_id
+                JOIN events e ON e.id=r.event_id WHERE e.owner_uuid=? AND e.code=? AND r.id=?
+                AND rp.input IN ('LINE','BOOK')
+                """, EditorStore::source, owner, code.value(), run).stream().findFirst()
+                .orElseThrow(() -> new Rejected("noSource"));
+    }
+
+    public Review review(UUID owner, EventCode code, int version, String name, String description,
+                         Rules options, Source source) throws SQLException {
+        var sheet = sheet(owner, code);
+        if (sheet.snapshot.draft().version() != version) throw new Rejected("basicStale");
+        var context = context(sheet.snapshot, options);
+        var plan = BasicCompiler.compile(source, context);
+        if (plan.goal() instanceof Goal.None && !options.prizes().items().isEmpty()) throw new Rejected("prizeGoal");
+        return new Review(version, sheet.config, new EditorConfig(name, description,
+                options.bind(context.layout(), plan), source));
+    }
+
+    public Draft save(UUID owner, EventCode code, Review review) throws SQLException {
+        return Database.transaction(store.db, () -> {
+            var after = review.after;
+            if (!review.equals(review(owner, code, review.version, after.name(), after.description(),
+                    after.rules(), after.source()))) throw new Rejected("basicStale");
+            var snapshot = drafts.snapshot(owner, code);
+            if (after.equals(review.before)) return snapshot.draft();
+            Draft draft = drafts.saveEditor(snapshot, after.name());
+            EditorStore.save(store, draft, after);
+            return draft;
+        });
+    }
+
+    public Run publishSaved(UUID owner, String host, EventCode code, int version) throws SQLException {
+        var sheet = sheet(owner, code);
+        if (sheet.snapshot.draft().version() != version || sheet.config == null) throw new Rejected("basicStale");
+        var r = sheet.config.rules();
+        var context = context(sheet.snapshot, r);
+        return confirm(owner, host, code, new Preview(context, r.bind(context.layout(), r.plan()), sheet.config.source()));
+    }
+
+    public record Listing(EventCode code, long id, String name, State state, int epoch, boolean joined,
+                          boolean owner, boolean invited, boolean late, int participants) {}
+
+    public List<Listing> browse(UUID viewer, EventCode own, int page) throws SQLException {
+        if (page < 0) throw new Rejected("runState");
+        return store.query("""
+                SELECT e.code,r.id,v.name,r.state,r.epoch,p.player,e.owner_uuid,r.private,r.late,
+                    (SELECT count(*) FROM participants WHERE run_id=r.id)
+                FROM runs r JOIN events e ON e.id=r.event_id JOIN event_versions v
+                  ON v.event_id=e.id AND v.version=r.version
+                LEFT JOIN participants p ON p.run_id=r.id AND p.player=?
+                WHERE ((? IS NULL AND r.state IN ('PUBLISHED','RUNNING','PAUSED')
+                    AND (r.private=0 OR e.owner_uuid=? OR p.player IS NOT NULL OR EXISTS
+                      (SELECT 1 FROM invitations WHERE run_id=r.id AND player=?)))
+                    OR (e.code=? AND e.owner_uuid=?))
+                ORDER BY r.id DESC LIMIT 37 OFFSET ?
+                """, row -> new Listing(new EventCode(row.getString(1)), row.getLong(2), row.getString(3),
+                State.valueOf(row.getString(4)), row.getInt(5), row.getString(6) != null,
+                viewer.toString().equals(row.getString(7)), row.getBoolean(8), row.getBoolean(9), row.getInt(10)),
+                viewer, own == null ? null : own.value(), viewer, viewer, own == null ? null : own.value(), viewer, page * 36L);
+    }
+
+    public record Guest(UUID id, boolean invited, boolean joined, long hits, boolean finished) {}
+
+    public List<Guest> guests(UUID owner, Listing listing, int page) throws SQLException {
+        requireCurrent(listing.code(), listing.id(), listing.epoch());
+        owned(owner, listing.code());
+        return store.query("""
+                WITH people AS (SELECT player FROM invitations WHERE run_id=?
+                  UNION SELECT player FROM participants WHERE run_id=?)
+                SELECT x.player,i.player,p.player,
+                  (SELECT count(*) FROM assignments a WHERE a.run_id=? AND a.player=x.player AND reached_ms IS NOT NULL),
+                  f.player FROM people x LEFT JOIN invitations i ON i.run_id=? AND i.player=x.player
+                  LEFT JOIN participants p ON p.run_id=? AND p.player=x.player
+                  LEFT JOIN finishes f ON f.run_id=? AND f.player=x.player
+                ORDER BY x.player LIMIT 37 OFFSET ?
+                """, r -> new Guest(UUID.fromString(r.getString(1)), r.getString(2)!=null, r.getString(3)!=null,
+                r.getLong(4), r.getString(5)!=null), listing.id(), listing.id(), listing.id(), listing.id(),
+                listing.id(), listing.id(), page * 36L);
+    }
+
+    public void requireCurrent(EventCode code, long id, int epoch) throws SQLException {
+        var current = current(code, clock.now());
+        if (current.id() != id || current.epoch() != epoch) throw new Rejected("stalePreview");
     }
 
     public Run publish(UUID owner, String host, EventCode code, Rules rules) throws SQLException {
@@ -182,6 +298,9 @@ public final class RunRepository {
             store.saveTargets(id, null, targets);
             finishes.savePlan(id, frozen.plan());
             settlement.freeze(id, draft, frozen);
+            var saved = EditorStore.read(store, draft);
+            EditorStore.freeze(store, id, frozen.plan(), preview == null ? null : preview.source(),
+                    saved == null ? "" : saved.description());
             clock.audit(id, "PUBLISHED", 0);
             return current(code, clock.now());
         });
@@ -231,7 +350,7 @@ public final class RunRepository {
                     """, next, run.elapsed(), next == State.RUNNING ? tick : null, System.currentTimeMillis(), run.id());
             clock.audit(run.id(), next.name(), run.elapsed());
             if (next == State.COMPLETED || next == State.CANCELLED) settlement.settle(run.id());
-            Run changed = new Run(run.id(), run.draft(), run.host(), next, run.epoch() + 1, run.rules(), run.elapsed());
+            Run changed = new Run(run.id(), run.draft(), run.host(), next, run.epoch() + 1, run.rules(), run.elapsed(), run.description());
             return new Change(changed, action.equals("resume") ? players.resumed(changed, online) : List.of());
         });
     }

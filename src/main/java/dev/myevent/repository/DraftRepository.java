@@ -68,7 +68,9 @@ public final class DraftRepository {
     public Optional<Draft> copy(UUID owner, EventCode code) throws SQLException, MissingDraft {
         return Database.transaction(db, () -> {
             Draft source = find(owner, code).orElseThrow(MissingDraft::new);
-            return insert(owner, source.name(), checkpoints.load(source));
+            var copy = insert(owner, source.name(), checkpoints.load(source));
+            if (copy.isPresent()) EditorStore.copy(db, source, copy.get());
+            return copy;
         });
     }
 
@@ -163,6 +165,11 @@ public final class DraftRepository {
 
     public static final class PointError extends RuntimeException {
         public PointError(String key) { super(key); }
+    }
+
+    Draft saveEditor(Snapshot snapshot, String name) throws SQLException {
+        var old = snapshot.draft();
+        return append(new Draft(old.id(), old.owner(), old.code(), old.version() + 1, name), snapshot.points());
     }
 
     private Draft append(Draft draft, List<Checkpoint> points) throws SQLException {

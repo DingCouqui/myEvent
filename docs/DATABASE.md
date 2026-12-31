@@ -4,7 +4,7 @@
 
 ## 迁移与数据
 
-[Database.java](../src/main/java/dev/myevent/database/Database.java) 在事务中用 `PRAGMA user_version` 管理版本。版本 0 创建表、索引并升至 1，版本 1 校验旧列后追加 checkpoints 并升至 2，版本 2 追加 [V3 场次表](../src/main/java/dev/myevent/database/RunSchema.java)和索引。版本 3 追加 [V4 条件与完赛表](../src/main/java/dev/myevent/database/FinishSchema.java)，版本 4 追加 [V5 奖品表](../src/main/java/dev/myevent/database/PrizeSchema.java)及报名名称，版本 5 启动时复核必需列。整个升级在同一事务完成，M0 草稿初始地点列表为空。未知版本或迁移失败时关闭连接并禁用插件。后续变更应添加新版本，禁止直接清空旧库。
+[Database.java](../src/main/java/dev/myevent/database/Database.java) 在事务中用 `PRAGMA user_version` 管理版本。版本 0 创建表、索引并升至 1，版本 1 校验旧列后追加 checkpoints 并升至 2，版本 2 追加 [V3 场次表](../src/main/java/dev/myevent/database/RunSchema.java)和索引。版本 3 追加 [V4 条件与完赛表](../src/main/java/dev/myevent/database/FinishSchema.java)，版本 4 追加 [V5 奖品表](../src/main/java/dev/myevent/database/PrizeSchema.java)及报名名称，版本 5 追加 [V6 编辑器和冻结计划](../src/main/java/dev/myevent/database/EditorSchema.java)并回填旧场次，版本 6 启动时复核必需列。整个升级在同一事务完成，M0 草稿初始地点列表为空。未知版本或迁移失败时关闭连接并禁用插件。后续变更应添加新版本，禁止直接清空旧库。
 
 | 表 | 约束与用途 |
 | --- | --- |
@@ -50,7 +50,7 @@
 
 M4.2 使用数据库版本 4。V4 的无条件行、正整数阈值、规范位置组分别映射为 RulePlan v1 的 None、Count、Pattern。V4 本身没有语言或模型版本列。模型 v1 的触发与进度语义固定，结果由条件派生，因此保存时仍只写原有字段。将来引入不兼容的模型需另做显式迁移。
 
-编译预览只保留在内存中。恢复时读取冻结配置，不重编、不补算、不重新抽样。读取阈值防止整数截断，位置组检查规范编码、重复与越界，恢复个人分配时检查位置是否连续。损坏场次必须核查，不能将解析失败当成空条件。备份不包含未确认的预览或源码。
+编译预览只保留在内存中。恢复时读取冻结配置，不重编、不补算、不重新抽样。读取阈值防止整数截断，位置组检查规范编码、重复与越界，恢复个人分配时检查位置是否连续。损坏场次必须核查，不能将解析失败当成空条件。M4.2 不保存源码。V6 将已确认的源码纳入备份。
 
 ## V5 奖品与结算
 
@@ -71,6 +71,19 @@ M4.2 使用数据库版本 4。V4 的无条件行、正整数阈值、规范位�
 2. 对照操作号、UUID、物品、数量、时间、玩家数据备份与服务器日志。预存核对是否已从主持人扣除，奖励或返还核对是否已交给领取人。仅看当前背包不足以确定历史交付。没有可靠证据则保持冻结。
 3. 仅在证据明确时用控制台 `myevent review <操作号> done <证据说明>` 确认整笔变更已发生，或 `myevent review <操作号> void <证据说明>` 确认完全未发生。前者记账，后者释放锁定，均不会直接改背包。部分变更不可整笔确认。每个 REVIEW 只接受一次核查结果。
 4. 异常停机后核查 run_history 的 UNCLEAN_RECOVERY、检查点及个人时间。涉及名次奖的场次会暂缓名次奖和结余返还。确认计时可采用后，在控制台执行 `myevent review <场次ID> clock-checked`。系统记录 CLOCK_CHECKED，若已结束则在同一事务按原成绩结算。此命令不能修改成绩。
+
+## V6 编辑稿与冻结计划
+
+[EditorStore](../src/main/java/dev/myevent/repository/EditorStore.java) 负责版本查询和序列化。迁移只新增两张表，旧场次从 V4 条件映射出 v1 计划，标记为 LEGACY，保留原报名、分配、成绩及奖品账本。不从条件反推历史原文。
+
+| 表 | 记录 |
+| --- | --- |
+| editor_versions | 外键对应活动 UUID 与配置版本，保存说明、布局、抽取与筛选、时限和资格选项、奖品规格、达标条件、模型版本、输入模式、语言版本及源码 |
+| run_plans | 每场一行，保存模型版本、触发、进度、结果、规范条件、说明和源文档。普通参数发布标为 COMMAND，无源码。GUI 或 myBASIC 发布保留 LINE 或 BOOK |
+
+名称、地点仍从对应版本读取。改名或增删地点继承本活动不晚于目标版本的最近一次编辑设置，复制草稿将生效设置复制到新活动 v1，不复制库存。修改地点后仍须按新容量校验。确认保存时在同一事务追加版本与地点、组件，配置未变时不重复建版。发布与保存分开，直接命令发布不会改写已存草稿。
+
+规范条件以 `-` 表示只记进度，`C` 加整数表示数量，`P` 加 V4 编码表示位置组。物品配置使用逗号分隔的 `tier:material:amount`。成功编译的 v1 源码不允许换页控制字符 U+000C，因此可以用它保存页边界，读取时保留空页。运行时不读取源码，加载场次时用 V4 条件与模型版本、触发、进度、结果及规范条件交叉核对，缺失或不符拒绝执行。
 
 ## 备份和恢复
 

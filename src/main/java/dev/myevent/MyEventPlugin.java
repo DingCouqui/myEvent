@@ -1,5 +1,6 @@
 package dev.myevent;
 
+import dev.myevent.command.Editor;
 import dev.myevent.command.EventCommand;
 import dev.myevent.command.PointCommand;
 import dev.myevent.command.PrizeCommand;
@@ -18,6 +19,7 @@ import java.util.logging.Level;
 
 public class MyEventPlugin extends JavaPlugin {
     private DraftWorker worker;
+    private Editor editor;
     private volatile boolean stopping;
 
     @Override
@@ -40,13 +42,15 @@ public class MyEventPlugin extends JavaPlugin {
             var runs = new RunCommand(this, worker, messages, tracker, prizes);
             getServer().getPluginManager().registerEvents(tracker, this);
             getServer().getPluginManager().registerEvents(runs, this);
-            command.setExecutor(new EventCommand(this, worker, messages, points, runs, prizes));
+            editor = new Editor(this, worker, messages, runs, prizes, tool, settings.maxPoints());
+            getServer().getPluginManager().registerEvents(editor, this);
+            command.setExecutor(new EventCommand(this, worker, messages, points, runs, prizes, editor));
             worker.ready().whenComplete((ignored, error) -> onServer(() -> {
                 if (error != null) {
                     disable(error);
                 } else {
                     tracker.ready();
-                    getLogger().info("SQLite ready: schemaVersion=5, file=" + file);
+                    getLogger().info("SQLite ready: schemaVersion=6, file=" + file);
                 }
             }));
         } catch (RuntimeException error) {
@@ -71,6 +75,7 @@ public class MyEventPlugin extends JavaPlugin {
     @Override
     public void onDisable() {
         stopping = true;
+        if (editor != null) editor.close();
         if (worker != null) {
             worker.close();
             worker = null;

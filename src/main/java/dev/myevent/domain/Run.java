@@ -13,7 +13,11 @@ import java.util.random.RandomGenerator;
 import static dev.myevent.domain.collection.AssignmentPlan.Scope.*;
 
 /** A published version and its effective time at the instant of a database operation. */
-public record Run(long id, Draft draft, String host, State state, int epoch, Rules rules, long elapsed) {
+public record Run(long id, Draft draft, String host, State state, int epoch, Rules rules, long elapsed, String description) {
+    public Run(long id, Draft draft, String host, State state, int epoch, Rules rules, long elapsed) {
+        this(id, draft, host, state, epoch, rules, elapsed, "");
+    }
+
     public enum State { PUBLISHED, RUNNING, PAUSED, COMPLETED, CANCELLED }
     public enum Mode { ALL, STANDARD, SHARED, INDIVIDUAL }
     public enum Shape {

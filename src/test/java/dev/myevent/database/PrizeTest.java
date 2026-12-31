@@ -330,7 +330,7 @@ class PrizeTest extends DatabaseFixture {
         try (var db = Database.open(file(), 500)) {
             var repo = open(db);
             repo.clock.recover();
-            assertEquals(5, number(db, "PRAGMA user_version"));
+            assertEquals(6, number(db, "PRAGMA user_version"));
             var winner = repo.settlement.board(host, code, id, 1).entries().getFirst();
             assertEquals(375, winner.elapsed());
             assertEquals(runner.toString(), winner.name());

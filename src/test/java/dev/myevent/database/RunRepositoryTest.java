@@ -459,7 +459,7 @@ class RunRepositoryTest extends DatabaseFixture {
             assertFalse(repo.players.record(restored, order.getFirst(), null).saved());
             try (var rows = sql.executeQuery("PRAGMA user_version")) {
                 assertTrue(rows.next());
-                assertEquals(5, rows.getInt(1));
+                assertEquals(6, rows.getInt(1));
             }
         }
     }
@@ -542,6 +542,137 @@ class RunRepositoryTest extends DatabaseFixture {
         }
         try (var db = Database.open(file(), 500)) {
             assertEquals(6, new DraftRepository(db, 5, EventCode::random).snapshot(host, code).points().size());
+        }
+    }
+
+    @Test
+    void editorRoundTripsBookAndGuiWithoutExecutingTextOrMutatingPublishedRuns() throws Exception {
+        long id;
+        int v;
+        var pages = Source.book(List.of("PROGRAM T:DIM V AS SET:ON ENTER Sites:ADD TARGET TO",
+                "V:IF COUNT(V)>=3 THEN:COMPLETE:END IF:END ON:END"));
+        try (var db = Database.open(file(), 500); var sql = db.createStatement()) {
+            var repo = open(db);
+            var options = rules(Mode.STANDARD);
+            int initial = repo.sheet(host, code).snapshot().draft().version();
+            var gui = repo.review(host, code, initial, "Race", "/op @a", options, EditorConfig.generate(new Goal.Count(3)));
+            var book = repo.review(host, code, initial, "Race", "/op @a", options, pages);
+            assertEquals(gui.after().rules(), book.after().rules());
+            assertFalse(gui.after().simulate(Set.of(1,2)).satisfied());
+            assertTrue(book.after().simulate(Set.of(1,2,3)).satisfied());
+            assertThrows(IllegalArgumentException.class, () -> gui.after().simulate(Set.of(4)));
+            for (String table : List.of("runs","editor_versions","assignments","participants","prize_ops","finishes")) {
+                try (var rows = sql.executeQuery("SELECT count(*) FROM " + table)) {
+                    assertTrue(rows.next());
+                    assertEquals(0, rows.getInt(1));
+                }
+            }
+            assertThrows(DraftRepository.MissingDraft.class, () -> repo.save(a, code, book));
+            var saved = repo.save(host, code, gui);
+            assertThrows(Rejected.class, () -> repo.save(host, code, book));
+            for (String text : List.of("/op @a","WHILE TRUE","PROGRAM Bad:PAY item")) {
+                assertThrows(Diagnostic.Failure.class, () -> repo.review(host, code, saved.version(),
+                        "Race","", options, Source.book(List.of(text))));
+            }
+            assertEquals(gui.after(), repo.sheet(host, code).config());
+            var second = repo.review(host, code, saved.version(), "Race", "/op @a", options, pages);
+            assertEquals(gui.after(), second.before());
+            v = repo.save(host, code, second).version();
+            assertEquals(gui.after().source(), repo.history(host, code, saved.version()).source());
+            assertEquals(pages, repo.history(host, code, v).source());
+            assertThrows(Rejected.class, () -> repo.publishSaved(host, "Host", code, saved.version()));
+            var run = repo.publishSaved(host, "Host", code, v);
+            assertEquals("/op @a", run.description());
+            id = run.id();
+            assertThrows(DraftRepository.MissingDraft.class, () -> repo.publishSaved(a, "Guest", code, saved.version()));
+            assertThrows(Rejected.class, () -> repo.runSource(a, code, run.id()));
+            drafts.rename(host, code, "Later");
+            assertEquals(pages, repo.sheet(host, code).config().source());
+            var copy = drafts.copy(host, code).orElseThrow();
+            assertEquals(pages, repo.sheet(host, copy.code()).config().source());
+            repo.save(host, code, repo.review(host, code, v+1, "Later", "", options, EditorConfig.generate(Goal.NONE)));
+            assertEquals(pages, repo.runSource(host, code, id));
+            assertEquals(new Goal.Count(3), repo.owned(host, code).rules().goal());
+            // Even an unreadable archived program must never be evaluated on recovery.
+            sql.executeUpdate("UPDATE run_plans SET source='INVALID'");
+        }
+        try (var db = Database.open(file(), 500); var sql = db.createStatement()) {
+            var repo = open(db);
+            repo.clock.recover();
+            assertEquals(pages, repo.history(host, code, v).source());
+            assertEquals(Goal.NONE, repo.sheet(host, code).config().rules().goal());
+            assertEquals(new Goal.Count(3), repo.owned(host, code).rules().goal());
+            sql.executeUpdate("UPDATE run_plans SET model=2");
+            assertThrows(RunRepository.InvalidRun.class, () -> repo.owned(host, code));
+            sql.executeUpdate("UPDATE run_plans SET model=1,outcome='PROGRESS_ONLY'");
+            assertThrows(RunRepository.InvalidRun.class, () -> repo.owned(host, code));
+            sql.executeUpdate("DELETE FROM run_plans");
+            assertThrows(RunRepository.InvalidRun.class, () -> repo.owned(host, code));
+        }
+    }
+
+    @Test
+    void editorGridUsesGenericGroupsAndListingFencesStaleControls() throws Exception {
+        try (var db = Database.open(file(), 500)) {
+            var repo = open(db);
+            var world = drafts.snapshot(host, code).points().getFirst().region().world();
+            for (int i = 7; i <= 40; i++) {
+                drafts.addPoint(host, code, new Checkpoint("P"+i,
+                        Region.sphere(world, new Position(5*i,64,0),1)), 100);
+            }
+            var goal = PositionGroups.expand(Layout.GRID, "rows+columns+main+anti");
+            var rules = new Rules(Layout.GRID, Mode.STANDARD, Shape.ALL, false, true, true, 10, 60000, 30000);
+            int version = repo.sheet(host, code).snapshot().draft().version();
+            var review = repo.review(host, code, version, "Grid", "", rules, EditorConfig.generate(goal));
+            assertEquals(goal, review.after().rules().goal());
+            assertEquals(List.of(11,12), review.after().simulate(Set.of(1,7,13,19,25,5,9,17,21)).groups());
+            var saved = repo.save(host, code, review);
+            var run = repo.publishSaved(host, "Host", code, saved.version());
+            assertTrue(repo.browse(a, null, 0).isEmpty());
+            assertTrue(repo.browse(a, code, 0).isEmpty());
+            repo.invite(host, code, a);
+            var listing = repo.browse(a, null, 0).getFirst();
+            assertEquals(run.id(), listing.id());
+            assertThrows(Rejected.class, () -> repo.guests(a, listing, 0));
+            assertTrue(repo.guests(host, listing, 0).getFirst().invited());
+            repo.players.join(a, code, run.id());
+            assertTrue(repo.guests(host, listing, 0).getFirst().joined());
+            repo.change(host, code, "launch");
+            assertThrows(Rejected.class, () -> repo.requireCurrent(code, listing.id(), listing.epoch()));
+            var progress = repo.players.start(a, code).progress();
+            assertEquals(25, progress.assignment().ids().size());
+            for (int slot : List.of(1,7,19,25,5,9,17,21)) {
+                assertNull(repo.players.record(progress, progress.assignment().targetAt(slot), null).finish());
+            }
+            assertEquals("11,12", repo.players.record(progress, progress.assignment().targetAt(13), null).finish().matchedGroups());
+            repo.change(host, code, "end");
+            repo.publishSaved(host, "Host", code, saved.version());
+            assertThrows(Rejected.class, () -> repo.requireCurrent(code, listing.id(), listing.epoch()));
+        }
+    }
+
+    @Test
+    void v5MigrationRollsBackBeforeBackfillingFrozenPlans() throws Exception {
+        try (var db = Database.open(file(), 500); var sql = db.createStatement()) {
+            var repo = open(db);
+            repo.publish(host, "Host", code, goalRules(new Goal.Count(2)));
+            removeEditorSchema(sql);
+            sql.executeUpdate("PRAGMA user_version=5");
+            sql.executeUpdate("CREATE TABLE run_plans(existing TEXT)");
+        }
+        assertThrows(SQLException.class, () -> Database.open(file(), 500));
+        try (var db = DriverManager.getConnection("jdbc:sqlite:" + file()); var sql = db.createStatement()) {
+            try (var row = sql.executeQuery("PRAGMA user_version")) {
+                assertTrue(row.next());
+                assertEquals(5, row.getInt(1));
+            }
+            assertThrows(SQLException.class, () -> sql.executeQuery("SELECT * FROM editor_versions"));
+            sql.executeUpdate("DROP TABLE run_plans");
+        }
+        try (var db = Database.open(file(), 500)) {
+            var repo = open(db);
+            assertEquals(new Goal.Count(2), repo.owned(host, code).rules().goal());
+            assertThrows(Rejected.class, () -> repo.runSource(host, code, 1));
         }
     }
 }

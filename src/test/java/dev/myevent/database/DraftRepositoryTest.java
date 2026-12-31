@@ -163,7 +163,7 @@ class DraftRepositoryTest extends DatabaseFixture {
             }
             try (var row = sql.executeQuery("PRAGMA user_version")) {
                 assertTrue(row.next());
-                assertEquals(5, row.getInt(1));
+                assertEquals(6, row.getInt(1));
             }
         }
     }

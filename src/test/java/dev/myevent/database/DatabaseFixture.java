@@ -11,7 +11,13 @@ import java.util.List;
 abstract class DatabaseFixture {
     @TempDir(cleanup = CleanupMode.NEVER) Path dir;
 
+    static void removeEditorSchema(java.sql.Statement sql) throws java.sql.SQLException {
+        sql.executeUpdate("DROP TABLE run_plans");
+        sql.executeUpdate("DROP TABLE editor_versions");
+    }
+
     static void removePrizeSchema(java.sql.Statement sql) throws java.sql.SQLException {
+        removeEditorSchema(sql);
         for (String table : List.of("prize_ops", "prize_grants", "prize_rules", "prize_stock")) {
             sql.executeUpdate("DROP TABLE " + table);
         }

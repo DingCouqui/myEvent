@@ -25,15 +25,17 @@ import java.util.logging.Level;
 import static dev.myevent.i18n.Messages.render;
 
 public final class EventCommand implements TabExecutor {
-    private static final List<String> ACTIONS = List.of("help", "create", "list", "info", "copy", "rename", "delete", "point");
+    private static final List<String> ACTIONS = List.of("edit", "book", "source", "browse", "help", "create", "list", "info", "copy", "rename", "delete", "point");
     private final MyEventPlugin plugin;
     private final DraftWorker worker;
     private final Messages messages;
     private final PointCommand points;
     private final RunCommand runs;
     private final PrizeCommand prizes;
+    private final Editor editor;
 
-    public EventCommand(MyEventPlugin plugin, DraftWorker worker, Messages messages, PointCommand points, RunCommand runs, PrizeCommand prizes) {
+    public EventCommand(MyEventPlugin plugin, DraftWorker worker, Messages messages, PointCommand points, RunCommand runs, PrizeCommand prizes, Editor editor) {
+        this.editor = editor;
         this.prizes = prizes;
         this.plugin = plugin;
         this.worker = worker;
@@ -48,7 +50,8 @@ public final class EventCommand implements TabExecutor {
         if (RunCommand.PLAY.contains(action)) return "myevent.join";
         return switch (action) {
             case "create", "copy" -> "myevent.create";
-            case "rename", "delete", "point" -> "myevent.edit";
+            case "browse" -> "myevent.join";
+            case "edit", "book", "source", "rename", "delete", "point" -> "myevent.edit";
             default -> "myevent.view";
         };
     }
@@ -67,6 +70,8 @@ public final class EventCommand implements TabExecutor {
             send(sender, lang, "help");
         } else if (!(sender instanceof Player player)) {
             send(sender, lang, "player");
+        } else if (List.of("edit", "book", "source", "browse").contains(action)) {
+            editor.command(player, action, args);
         } else if (action.equals("point")) {
             points.execute(player, args);
         } else if (!ACTIONS.contains(action)) {
@@ -134,6 +139,9 @@ public final class EventCommand implements TabExecutor {
                 for (Draft draft : drafts) {
                     send(player, lang, "draft", Map.of("code", draft.code().value(),
                             "name", draft.name(), "version", String.valueOf(draft.version())));
+                }
+                if (action.equals("create") && args.length == 1 && player.hasPermission("myevent.edit")) {
+                    editor.open(player, drafts.getFirst().code());
                 }
             }
         }));

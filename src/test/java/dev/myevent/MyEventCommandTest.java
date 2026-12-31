@@ -368,6 +368,55 @@ class MyEventCommandTest {
     }
 
     @Test
+    void editorOwnsClicksAndDoesNotSaveAfterPermissionLoss() throws Exception {
+        var owner = server.addPlayer("Owner");
+        owner.setLocale(Locale.US);
+        String created = "Database starting";
+        for (int attempt = 0; attempt < 100 && created.startsWith("Database starting"); attempt++) {
+            created = run(owner, "create Menu");
+            Thread.sleep(10);
+        }
+        String code = created.substring(1, 7);
+        run(owner, "point tool");
+        select(owner, 0, Action.LEFT_CLICK_BLOCK);
+        run(owner, "point sphere " + code + " 1 Gate");
+        var other = server.addPlayer("Other");
+        other.setLocale(Locale.US);
+        assertTrue(run(other, "edit " + code).contains("No matching"));
+        assertTrue(run(owner, "book " + code).contains("unsigned"));
+        assertTrue(owner.performCommand("myevent edit " + code));
+        waitForIcon(owner, 19, Material.TARGET);
+        clickMenu(owner, 19, org.bukkit.event.inventory.ClickType.SHIFT_LEFT);
+        clickMenu(owner, 19, org.bukkit.event.inventory.ClickType.LEFT);
+        server.getScheduler().performOneTick();
+        clickMenu(owner, 36, org.bukkit.event.inventory.ClickType.LEFT);
+        waitForIcon(owner, 53, Material.LIME_CONCRETE);
+        owner.addAttachment(plugin, "myevent.edit", false);
+        clickMenu(owner, 53, org.bukkit.event.inventory.ClickType.LEFT);
+        assertTrue(awaitMessage(owner, "denied").contains("permission"));
+        assertTrue(run(owner, "info " + code).contains("v2"));
+        assertFalse(owner.getInventory().contains(Material.TARGET));
+    }
+
+    private void waitForIcon(PlayerMock player, int slot, Material icon) throws Exception {
+        for (int i = 0; i < 200; i++) {
+            server.getScheduler().performOneTick();
+            var top = player.getOpenInventory().getTopInventory();
+            if (top != null && top.getSize() > slot && top.getItem(slot) != null && top.getItem(slot).getType() == icon) return;
+            Thread.sleep(10);
+        }
+        fail("Missing editor icon " + icon);
+    }
+
+    private void clickMenu(PlayerMock player, int slot, org.bukkit.event.inventory.ClickType type) {
+        var click = new org.bukkit.event.inventory.InventoryClickEvent(player.getOpenInventory(),
+                org.bukkit.event.inventory.InventoryType.SlotType.CONTAINER, slot, type,
+                org.bukkit.event.inventory.InventoryAction.PICKUP_ALL);
+        server.getPluginManager().callEvent(click);
+        assertTrue(click.isCancelled());
+    }
+
+    @Test
     void invalidConfigIsRejected() {
         YamlConfiguration config = new YamlConfiguration();
         config.setDefaults(plugin.getConfig());
