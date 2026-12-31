@@ -2,9 +2,9 @@
 
 让普通玩家在 Minecraft Paper 单服里用通用组件自己办活动。目标是从空白活动搭出「任选三处打卡」或随机 5×5 Bingo，玩法名称不参与程序判定。
 
-**当前版本 0.1.0-SNAPSHOT · M4.2 myBASIC v1。** 主持人可以按打卡数量或位置组合设置完赛条件。每场每人只记录首次达标的用时，重启保留成绩。排名和发奖留待后续版本。无需 Vault 或 myVoucher。
+**当前版本 0.1.0-SNAPSHOT · M5 排名、结算与原版物品奖励。** 主持人可以按打卡数量或位置组合设置完赛条件。每场每人只记录首次达标的用时，重启保留成绩。主持人可预存物品，设置完赛奖和名次奖。无需 Vault 或 myVoucher。
 
-可用原发布命令或 [myBASIC v1](docs/MYBASIC.md) 描述活动规则，二者沿用 V4 数据。源码仅供本次预览和确认发布，书与笔编辑及源码保存见[开发计划](docs/TASKS.md)。
+可用原发布命令或 [myBASIC v1](docs/MYBASIC.md) 描述活动规则，二者共用 V4 条件与 V5 奖品记录。源码仅供本次预览和确认发布，书与笔编辑及源码保存见[开发计划](docs/TASKS.md)。
 
 ## 在测试服试用
 
@@ -15,7 +15,7 @@
 .\gradlew.bat build
 ```
 
-停服后把 `build/libs/myEvent-0.1.0-SNAPSHOT.jar` 放进 `plugins/`。启动后确认出现 `[myEvent] SQLite ready: schemaVersion=4`。以普通玩家身份输入 `/myevent create 主城探索`，记下系统生成的编号。以下以 `0K7M2Q` 为例。
+停服后把 `build/libs/myEvent-0.1.0-SNAPSHOT.jar` 放进 `plugins/`。启动后确认出现 `[myEvent] SQLite ready: schemaVersion=5`。以普通玩家身份输入 `/myevent create 主城探索`，记下系统生成的编号。以下以 `0K7M2Q` 为例。
 
 | 命令 | 行为 | 权限（默认开放） |
 | --- | --- | --- |
@@ -82,7 +82,7 @@
 ```
 
 - 不指定布局时按名称顺序分配全部符合条件的地点。指定 `list` 或 5×5 的 `grid` 时，默认全场共享无放回抽样、每人独立洗牌。加 `shared` 共用顺序，或加 `individual` 各自抽取和洗牌。可用 `sphere` 或 `box` 过滤，数量不足拒绝发布。
-- `strict` 记录首次传送违规，下车和离床除外。任何模式下传送都不触发打卡。严格模式保留完赛记录，排名和奖品尚未开放。
+- `strict` 记录首次传送违规，下车和离床除外。任何模式下传送都不触发打卡。严格模式下违规者保留成绩和完赛奖，失去排名和名次奖资格。
 - `invite` 限邀请报名。发布后用 `/myevent invite 0K7M2Q <在线玩家名或UUID>` 添加本场邀请。主持人可直接报名。确认命令为 `/myevent join 0K7M2Q confirm <场次ID>`，手动省略 ID 时确认最近一次有效预览。换场或断线后须重新预览。
 - `early` 只允许开赛前报名。默认容量为 100 人。整场时限 `duration` 从开赛算，个人时限 `personal` 从个人开始算，默认均不限时。时限和人数须为正整数。整场到期停止接受报名与打卡，后台定期标记完成。个人超时只停止该玩家打卡。
 - 例如 `/myevent publish 0K7M2Q grid sphere shared invite duration 3600 personal 900` 要求至少 25 个球形地点。受邀者共用同一张网格，全场一小时，每人最多 15 分钟。
@@ -119,6 +119,31 @@
 2. 确认无误后，在 60 秒内点击提示或输入提示中的 `/myevent publish <编号> rule <确认码>`。只保留本人最近一次成功预览，退出或重启后须重新预览。修改草稿后，旧确认无法发布。
 3. 发布后照常使用 `share`、`join`、`launch`、`start` 等命令。在数据库中只保存展开后的条件。当前不保存源码，建议另存原文以便下次修改。
 
+## M5 排名和奖励
+
+不设奖时沿用原命令，无需预存。主持人或本场参赛者用 `/myevent rank 0K7M2Q 6 [页码]` 查看第 6 场的榜单，每页 10 人，需 `myevent.join`。未结束时名次仍可能变化。按个人有效用时的毫秒数升序，成绩相同并列，如 1、2、2、4。超时未完赛和严格模式违规者不上榜。主持人可以参赛上榜，不占奖品名额。
+
+### 设置奖品
+
+主持人需要 `myevent.manage`。假设草稿已设置至少三个地点，上限 20 人，完赛每人 2 个钻石，前三个奖位另得 3、2、1 个下界合金锭。
+
+```text
+/myevent deposit 0K7M2Q diamond 40
+/myevent deposit 0K7M2Q netherite_ingot 6
+/myevent stock 0K7M2Q
+/myevent publish 0K7M2Q capacity 20 set 3 finish diamond:2 places netherite_ingot:3,netherite_ingot:2,netherite_ingot:1
+```
+
+- 每次预存或取回 1–2304 件。生存或冒险模式下从背包储物格操作，排除副手、装备栏、改名、附魔及其他与原版默认物品不同的数据。按原版材质名输入，不接收兑换券。库存按活动隔离。可用 `/myevent withdraw 0K7M2Q diamond 2` 取回未冻结部分，删除草稿前应取空。
+- `finish` 和 `places` 可分别省略。每个奖位指定一种物品和 1–64 件，按顺序最多 32 个名次奖位且不超过人数上限。用 myBASIC 时把奖品参数写在 `line` 或 `book` 前。预览不扣库存。发布要求有完赛条件，按人数上限预留完赛奖，另加全部名次奖。同材质合计，缺一件都无法发布。超额库存保持可取。
+- 报名预览会列出奖品。完赛奖在达标后尝试交付。正常到期、提前结束或暂停后结束时，按合格玩家的实际用时、达标顺序分配名次奖。两奖可叠加。并列不增加名额。12 位合格玩家完赛时，本例分配 24 个钻石及 6 个锭，返还主持人 16 个钻石。开赛前取消则返还本场全部预留物品。
+
+### 查收与核查
+
+`/myevent claim` 列出本人的待领取项。按提示用 `/myevent claim <领取ID>` 领取，超过十项用 `/myevent claim after <最后一个ID>` 翻页。领取与自动收取均需 `myevent.claim`（默认开放），仅限生存或冒险模式。离线、背包已满或仅装下一部分时，余量保留到下次手动领取。待领取物品不落地、不退给他人，复办或删除草稿不影响归属。
+
+若提示操作已锁定，请把操作号交给服主。控制台用 `myevent review` 查询处理中的操作，核实交付证据后按[数据库核查流程](docs/DATABASE.md)处理。操作号和领取 ID 分属不同记录。异常停机导致计时存疑时，名次奖和该场结余暂缓结算。
+
 ## 配置与数据
 
 首次启动生成 `plugins/myEvent/config.yml`，默认每人最多 5 个草稿，1 场进行中或已暂停的活动（`limits.running-per-owner`），每个草稿最多 100 个地点（`limits.points-per-draft`，M0 旧配置缺少时取默认值），SQLite 忙等待 5000 毫秒。支持简体中文和英语，默认跟随玩家客户端，其他语言与控制台回退到 `zh_CN`。配置变更后重启。数据保存在 `plugins/myEvent/data/myevent.db`，备份时请正常停服后复制整个数据目录。
@@ -129,7 +154,7 @@
 | --- | --- |
 | [产品规则](docs/PRD.md) | 组合玩法、分享编号、报名、暂停和奖品 |
 | [架构与数据](docs/ARCHITECTURE.md) | 组件、空间索引、线程与恢复 |
-| [数据库](docs/DATABASE.md) | V1–V4 表结构、迁移、事务和恢复检查 |
+| [数据库](docs/DATABASE.md) | V1–V5 表结构、迁移、事务和恢复检查 |
 | [开发顺序](docs/TASKS.md) | M0–M7 交付与验收条件 |
 | [测试计划](docs/TEST_PLAN.md) | 已验证范围与待执行用例 |
 | [术语](GLOSSARY.md) · [开发规范](AGENTS.md) · [变更记录](docs/CHANGELOG.md) | 领域语言与协作流程 |

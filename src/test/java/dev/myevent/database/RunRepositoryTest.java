@@ -370,6 +370,7 @@ class RunRepositoryTest extends DatabaseFixture {
             var p = repo.players.start(a, code).progress();
             for (var id : p.assignment().ids()) assertTrue(repo.players.record(p, id, null).saved());
             repo.change(host, code, "pause");
+            removePrizeSchema(sql);
             sql.executeUpdate("DROP TABLE finishes");
             sql.executeUpdate("DROP TABLE run_conditions");
             sql.executeUpdate("CREATE TABLE finishes(existing TEXT)");
@@ -458,7 +459,7 @@ class RunRepositoryTest extends DatabaseFixture {
             assertFalse(repo.players.record(restored, order.getFirst(), null).saved());
             try (var rows = sql.executeQuery("PRAGMA user_version")) {
                 assertTrue(rows.next());
-                assertEquals(4, rows.getInt(1));
+                assertEquals(5, rows.getInt(1));
             }
         }
     }
@@ -522,6 +523,7 @@ class RunRepositoryTest extends DatabaseFixture {
     void migrationFromV2IsAtomicAndPreservesLocations() throws Exception {
         try (var db = Database.open(file(), 500); var sql = db.createStatement()) {
             open(db);
+            removePrizeSchema(sql);
             for (String table : List.of("finishes", "run_conditions", "assignments", "participants",
                     "invitations", "run_targets", "run_history", "runs")) {
                 sql.executeUpdate("DROP TABLE " + table);

@@ -9,6 +9,7 @@ import dev.myevent.repository.DraftRepository.MissingDraft;
 import net.kyori.adventure.text.Component;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.command.TabExecutor;
 import org.bukkit.entity.Player;
 
@@ -30,8 +31,10 @@ public final class EventCommand implements TabExecutor {
     private final Messages messages;
     private final PointCommand points;
     private final RunCommand runs;
+    private final PrizeCommand prizes;
 
-    public EventCommand(MyEventPlugin plugin, DraftWorker worker, Messages messages, PointCommand points, RunCommand runs) {
+    public EventCommand(MyEventPlugin plugin, DraftWorker worker, Messages messages, PointCommand points, RunCommand runs, PrizeCommand prizes) {
+        this.prizes = prizes;
         this.plugin = plugin;
         this.worker = worker;
         this.messages = messages;
@@ -41,6 +44,7 @@ public final class EventCommand implements TabExecutor {
 
     private static String permission(String action) {
         if (RunCommand.MANAGE.contains(action)) return "myevent.manage";
+        if (action.equals("claim")) return "myevent.claim";
         if (RunCommand.PLAY.contains(action)) return "myevent.join";
         return switch (action) {
             case "create", "copy" -> "myevent.create";
@@ -53,7 +57,10 @@ public final class EventCommand implements TabExecutor {
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         String action = args.length == 0 ? "help" : args[0].toLowerCase(Locale.ROOT);
         Properties lang = messages.forSender(sender);
-        if (!sender.hasPermission(permission(action))) {
+        if (action.equals("review")) {
+            if (sender instanceof ConsoleCommandSender) prizes.review(sender, args);
+            else send(sender, lang, "denied");
+        } else if (!sender.hasPermission(permission(action))) {
             send(sender, lang, "denied");
         } else if (action.equals("help") || (!ACTIONS.contains(action)
                 && !RunCommand.MANAGE.contains(action) && !RunCommand.PLAY.contains(action))) {

@@ -4,7 +4,7 @@
 
 ## 迁移与数据
 
-[Database.java](../src/main/java/dev/myevent/database/Database.java) 在事务中用 `PRAGMA user_version` 管理版本。版本 0 创建表、索引并升至 1，版本 1 校验旧列后追加 checkpoints 并升至 2，版本 2 追加 [V3 场次表](../src/main/java/dev/myevent/database/RunSchema.java)和索引。版本 3 追加 [V4 条件与完赛表](../src/main/java/dev/myevent/database/FinishSchema.java)，版本 4 启动时复核必需列。整个升级在同一事务完成，M0 草稿初始地点列表为空。未知版本或迁移失败时关闭连接并禁用插件。后续变更应添加新版本，禁止直接清空旧库。
+[Database.java](../src/main/java/dev/myevent/database/Database.java) 在事务中用 `PRAGMA user_version` 管理版本。版本 0 创建表、索引并升至 1，版本 1 校验旧列后追加 checkpoints 并升至 2，版本 2 追加 [V3 场次表](../src/main/java/dev/myevent/database/RunSchema.java)和索引。版本 3 追加 [V4 条件与完赛表](../src/main/java/dev/myevent/database/FinishSchema.java)，版本 4 追加 [V5 奖品表](../src/main/java/dev/myevent/database/PrizeSchema.java)及报名名称，版本 5 启动时复核必需列。整个升级在同一事务完成，M0 草稿初始地点列表为空。未知版本或迁移失败时关闭连接并禁用插件。后续变更应添加新版本，禁止直接清空旧库。
 
 | 表 | 约束与用途 |
 | --- | --- |
@@ -42,16 +42,36 @@
 
 位置编码在组内按数字升序，用逗号分隔，组间用 `+` 分隔并保留声明顺序。例如 `1,2,6+3,5,8` 有两组，若命中第二组则 matched_groups 为 `2`。数量达标时该字段为空字符串。网格工具只在发布前展开，读库时不重新生成形状。
 
-[FinishStore](../src/main/java/dev/myevent/repository/FinishStore.java) 在同一 IMMEDIATE 事务内用当前场次最大 sequence 加一分配达标顺序。身份、状态、代次、时限和是否已完赛均在写进度前复核。成绩插入失败会回滚触发它的打卡。个人用时等于 finished_ms 减 participants.started_ms，finished_ms 与最后目标的 reached_ms 相同。sequence 用于记录处理先后，后续排名另算。
+[FinishStore](../src/main/java/dev/myevent/repository/FinishStore.java) 在同一 IMMEDIATE 事务内用当前场次最大 sequence 加一分配达标顺序。身份、状态、代次、时限和是否已完赛均在写进度前复核。成绩插入失败会回滚触发它的打卡。个人用时等于 finished_ms 减 participants.started_ms，finished_ms 与最后目标的 reached_ms 相同。sequence 记录达标先后，M5 同毫秒时据此分配有限奖位。
 
 恢复后可用 `/myevent result <活动编号> <场次ID>` 复核本人历史结果。查询同时匹配活动、场次与当前玩家 UUID，结果不随复办、结束或草稿软删除而改变。
 
 ### M4.2 兼容边界
 
-数据库版本仍为 4。V4 的无条件行、正整数阈值、规范位置组分别映射为 RulePlan v1 的 None、Count、Pattern。V4 本身没有语言或模型版本列。模型 v1 的触发与进度语义固定，结果由条件派生，因此保存时仍只写原有字段。将来引入不兼容的模型需另做显式迁移。
+M4.2 使用数据库版本 4。V4 的无条件行、正整数阈值、规范位置组分别映射为 RulePlan v1 的 None、Count、Pattern。V4 本身没有语言或模型版本列。模型 v1 的触发与进度语义固定，结果由条件派生，因此保存时仍只写原有字段。将来引入不兼容的模型需另做显式迁移。
 
 编译预览只保留在内存中。恢复时读取冻结配置，不重编、不补算、不重新抽样。读取阈值防止整数截断，位置组检查规范编码、重复与越界，恢复个人分配时检查位置是否连续。损坏场次必须核查，不能将解析失败当成空条件。备份不包含未确认的预览或源码。
 
+## V5 奖品与结算
+
+升级不补发旧场次奖品，不改旧分配、条件、计时或成绩。participants 增加可空 display_name，仅用于显示，所有权仍按 UUID 核验。榜单从有效成绩复算，个人耗时可由 finished_ms 减 started_ms 核对。
+
+| 表 | 记录与约束 |
+| --- | --- |
+| prize_stock | 以活动和材质为键，保存尚未预留的实存余额。预存结果确认后增加，发布预留和提取时扣减。余额或未决预存阻止删除草稿 |
+| prize_rules | 按场次和奖位冻结材质及数量，引用有完赛条件的场次。tier 0 为每份完赛奖，1–32 是依次分配的名次奖。预留总量等于容量乘完赛奖加各名次奖 |
+| prize_grants | 领取 ID、活动、场次、受益人、材质、奖位、原数量与待领数量。同场、同人、同奖位及材质只记一次。-1 是场次返还，-2 是无场次的自由库存取回 |
+| prize_ops | 操作号、活动、玩家、材质、数量、领取 ID、状态、时间与证据。领取 ID 为空表示预存。每笔领取最多一项未决操作 |
+
+到账数量只在确认 DONE 后扣减 remaining。结算使用原始 amount 计算已分配数，满包、离线、待核查的数量不进入主持人返还。每场每种材质的预留总量应等于完赛奖、名次奖和场次返还的 amount 之和。run_history 的 SETTLED 与名次奖及返还同事务提交。运行中已有成绩的完赛奖会在重启时复查，重启不自动重试实物操作。自由库存可单独取回。
+
+### 服主核查
+
+1. 在服务器控制台执行 `myevent review` 列出最早 20 笔未决操作。INTENT 表示已提交意图，可能正在操作背包，不能人工结案。重启时残留的 INTENT 转入 REVIEW。存取物品时抛出异常也会请求转入 REVIEW。若结果写库失败，先检查服务器日志和数据库，正常重启后再查。
+2. 对照操作号、UUID、物品、数量、时间、玩家数据备份与服务器日志。预存核对是否已从主持人扣除，奖励或返还核对是否已交给领取人。仅看当前背包不足以确定历史交付。没有可靠证据则保持冻结。
+3. 仅在证据明确时用控制台 `myevent review <操作号> done <证据说明>` 确认整笔变更已发生，或 `myevent review <操作号> void <证据说明>` 确认完全未发生。前者记账，后者释放锁定，均不会直接改背包。部分变更不可整笔确认。每个 REVIEW 只接受一次核查结果。
+4. 异常停机后核查 run_history 的 UNCLEAN_RECOVERY、检查点及个人时间。涉及名次奖的场次会暂缓名次奖和结余返还。确认计时可采用后，在控制台执行 `myevent review <场次ID> clock-checked`。系统记录 CLOCK_CHECKED，若已结束则在同一事务按原成绩结算。此命令不能修改成绩。
+
 ## 备份和恢复
 
-正常停服并确认日志出现 `SQLite closed`，复制整个 data 目录，包括可能存在的 WAL 文件。恢复前保留当前目录的独立副本，停服状态下恢复同一时间点的数据文件。检查 `PRAGMA integrity_check` 返回 ok、`PRAGMA foreign_key_check` 无记录，重启后核对版本、编号与名称。不要通过改写 user_version 跳过失败的迁移。
+请同时保留对应时间点的玩家数据。只回滚一侧可能导致重复交付或物品丢失。正常停服并确认日志出现 `SQLite closed`，复制整个 data 目录，包括可能存在的 WAL 文件。恢复前保留当前目录的独立副本，停服状态下恢复同一时间点的数据文件。检查 `PRAGMA integrity_check` 返回 ok、`PRAGMA foreign_key_check` 无记录，重启后核对版本、编号与名称。不要通过改写 user_version 跳过失败的迁移。

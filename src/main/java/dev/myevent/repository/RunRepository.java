@@ -41,6 +41,8 @@ public final class RunRepository {
     final RunStore store;
     final FinishStore finishes;
     public final RunClock clock;
+    public final Settlement settlement;
+    public final PrizeLedger prizes;
     public final Participation players;
 
     public RunRepository(Connection db, DraftRepository drafts, int maxRuns, int maxPoints,
@@ -51,7 +53,9 @@ public final class RunRepository {
         this.random = random;
         store = new RunStore(db);
         finishes = new FinishStore(store);
-        clock = new RunClock(store, ticks);
+        settlement = new Settlement(store);
+        prizes = new PrizeLedger(store, drafts);
+        clock = new RunClock(store, ticks, settlement);
         players = new Participation(this, random);
     }
 
@@ -65,7 +69,7 @@ public final class RunRepository {
 
     public static final class InvalidRun extends RuntimeException {
         InvalidRun(long id, RuntimeException cause) {
-            super("Invalid frozen data in run " + id + ". Inspect V4 configuration before resuming.", cause);
+            super("Invalid frozen data in run " + id + ". Inspect frozen configuration before resuming.", cause);
         }
     }
 
@@ -80,7 +84,7 @@ public final class RunRepository {
                 Mode.valueOf(row.getString("mode")), Shape.valueOf(row.getString("shape")),
                 row.getBoolean("strict"), row.getBoolean("private"), row.getBoolean("late"),
                 row.getInt("capacity"), row.getLong("duration_ms"), row.getLong("personal_ms"),
-                FinishStore.readPlan(row, layout));
+                FinishStore.readPlan(row, layout), settlement.read(row.getLong("id")));
         State state = State.valueOf(row.getString("state"));
         long elapsed = row.getLong("elapsed_ms");
         if (state == State.RUNNING) elapsed += tick - row.getLong("anchor_ms");
@@ -121,6 +125,7 @@ public final class RunRepository {
         if (!(options.goal() instanceof Goal.None)) throw new Rejected("invalidGoal");
         var context = context(drafts.snapshot(owner, code), options);
         var plan = BasicCompiler.compile(source, context);
+        if (plan.goal() instanceof Goal.None && !options.prizes().items().isEmpty()) throw new Rejected("prizeGoal");
         return new Preview(context, options.bind(context.layout(), plan), source);
     }
 
@@ -176,6 +181,7 @@ public final class RunRepository {
             long id = store.count("SELECT last_insert_rowid()");
             store.saveTargets(id, null, targets);
             finishes.savePlan(id, frozen.plan());
+            settlement.freeze(id, draft, frozen);
             clock.audit(id, "PUBLISHED", 0);
             return current(code, clock.now());
         });
@@ -224,6 +230,7 @@ public final class RunRepository {
                     UPDATE runs SET state=?,epoch=epoch+1,elapsed_ms=?,anchor_ms=?,checkpoint_at=? WHERE id=?
                     """, next, run.elapsed(), next == State.RUNNING ? tick : null, System.currentTimeMillis(), run.id());
             clock.audit(run.id(), next.name(), run.elapsed());
+            if (next == State.COMPLETED || next == State.CANCELLED) settlement.settle(run.id());
             Run changed = new Run(run.id(), run.draft(), run.host(), next, run.epoch() + 1, run.rules(), run.elapsed());
             return new Change(changed, action.equals("resume") ? players.resumed(changed, online) : List.of());
         });

@@ -10,8 +10,10 @@ import java.util.function.LongSupplier;
 public final class RunClock {
     private final RunStore store;
     private final LongSupplier ticks;
+    private final Settlement settlement;
 
-    RunClock(RunStore store, LongSupplier ticks) {
+    RunClock(RunStore store, LongSupplier ticks, Settlement settlement) {
+        this.settlement = settlement;
         this.store = store;
         this.ticks = ticks;
     }
@@ -36,6 +38,7 @@ public final class RunClock {
             store.update("""
                     UPDATE runs SET anchor_ms=?, checkpoint_at=?, epoch=epoch+1 WHERE state='RUNNING'
                     """, now(), wall);
+            settlement.recover();
             return uncertain;
         });
     }
@@ -59,6 +62,7 @@ public final class RunClock {
                         INSERT INTO run_history(run_id,action,at,elapsed_ms)
                         SELECT id,'EXPIRED',?,elapsed_ms FROM runs WHERE id=?
                         """, wall, id);
+                settlement.settle(id);
             }
             return expired;
         });

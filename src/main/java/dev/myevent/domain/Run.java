@@ -24,7 +24,12 @@ public record Run(long id, Draft draft, String host, State state, int epoch, Rul
     }
 
     public record Rules(Layout layout, Mode mode, Shape shape, boolean strict, boolean inviteOnly,
-                        boolean late, int capacity, long duration, long personal, RulePlan plan) {
+                        boolean late, int capacity, long duration, long personal, RulePlan plan, Prizes prizes) {
+        public Rules(Layout layout, Mode mode, Shape shape, boolean strict, boolean inviteOnly,
+                     boolean late, int capacity, long duration, long personal, RulePlan plan) {
+            this(layout, mode, shape, strict, inviteOnly, late, capacity, duration, personal, plan, Prizes.NONE);
+        }
+
         public Rules(Layout layout, Mode mode, Shape shape, boolean strict, boolean inviteOnly,
                      boolean late, int capacity, long duration, long personal, Goal goal) {
             this(layout, mode, shape, strict, inviteOnly, late, capacity, duration, personal, RulePlan.v1(goal));
@@ -34,7 +39,7 @@ public record Run(long id, Draft draft, String host, State state, int epoch, Rul
 
         public Rules bind(Layout resolved, RulePlan selected) {
             return new Rules(resolved, mode, shape, strict, inviteOnly, late, capacity, duration, personal,
-                    selected.checked(resolved));
+                    selected.checked(resolved), prizes);
         }
 
         public Rules(Layout layout, Mode mode, Shape shape, boolean strict, boolean inviteOnly,
@@ -44,6 +49,7 @@ public record Run(long id, Draft draft, String host, State state, int epoch, Rul
 
         public Rules {
             java.util.Objects.requireNonNull(plan);
+            prizes.required(capacity);
             if (capacity < 1 || duration < 0 || personal < 0) throw new IllegalArgumentException();
         }
 

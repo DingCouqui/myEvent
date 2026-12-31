@@ -23,3 +23,7 @@ permissions:
   myevent.join:
     description: Join, start and view your own participation
     default: true
+
+  myevent.claim:
+    description: View and receive your own rewards and returns
+    default: true

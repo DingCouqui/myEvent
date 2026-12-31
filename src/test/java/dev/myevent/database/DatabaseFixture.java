@@ -11,6 +11,14 @@ import java.util.List;
 abstract class DatabaseFixture {
     @TempDir(cleanup = CleanupMode.NEVER) Path dir;
 
+    static void removePrizeSchema(java.sql.Statement sql) throws java.sql.SQLException {
+        for (String table : List.of("prize_ops", "prize_grants", "prize_rules", "prize_stock")) {
+            sql.executeUpdate("DROP TABLE " + table);
+        }
+        sql.executeUpdate("DROP INDEX run_audit");
+        sql.executeUpdate("ALTER TABLE participants DROP COLUMN display_name");
+    }
+
     // Windows may briefly retain SQLite sidecars. Retry the root directory too.
     @AfterEach
     void removeDatabaseFiles() throws Exception {

@@ -67,14 +67,18 @@ public final class Participation {
     }
 
     public Run join(UUID player, EventCode code, long expected) throws SQLException {
+        return join(player, code, expected, null);
+    }
+
+    public Run join(UUID player, EventCode code, long expected, String name) throws SQLException {
         return Database.transaction(store.db, () -> {
             Run run = preview(player, code);
             if (run.id() != expected) throw new Rejected("stalePreview");
             var base = store.query("SELECT target FROM run_targets WHERE run_id=? ORDER BY slot",
                     row -> row.getString(1), run.id());
             var assignment = run.rules().allocate(base, random);
-            store.update("INSERT INTO participants(run_id,player,joined_at) VALUES(?,?,?)",
-                    run.id(), player, System.currentTimeMillis());
+            store.update("INSERT INTO participants(run_id,player,joined_at,display_name) VALUES(?,?,?,?)",
+                    run.id(), player, System.currentTimeMillis(), name);
             store.saveTargets(run.id(), player, assignment.ids());
             return run;
         });
@@ -212,6 +216,9 @@ public final class Participation {
             if (changed == 0) return Update.IGNORED;
             Finish finish = target == null ? null : runs.finishes.evaluate(run, source.player(), member.started, target);
             saveClock(run, tick);
+            if (finish != null && !run.rules().prizes().items().isEmpty()) {
+                runs.settlement.finish(run.id(), source.player());
+            }
             return new Update(true, finish);
         });
     }

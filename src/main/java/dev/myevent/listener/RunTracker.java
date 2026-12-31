@@ -1,6 +1,7 @@
 package dev.myevent.listener;
 
 import dev.myevent.MyEventPlugin;
+import dev.myevent.command.PrizeCommand;
 import dev.myevent.database.DraftWorker;
 import dev.myevent.domain.Position;
 import dev.myevent.domain.Run;
@@ -26,8 +27,10 @@ public final class RunTracker implements Listener {
     private final DraftWorker worker;
     private final MovementListener movement;
     private final Messages messages;
+    private final PrizeCommand prizes;
 
-    public RunTracker(MyEventPlugin plugin, DraftWorker worker, MovementListener movement, Messages messages) {
+    public RunTracker(MyEventPlugin plugin, DraftWorker worker, MovementListener movement, Messages messages, PrizeCommand prizes) {
+        this.prizes = prizes;
         this.plugin = plugin;
         this.worker = worker;
         this.movement = movement;
@@ -41,7 +44,10 @@ public final class RunTracker implements Listener {
             worker.submitRun(repo -> repo.clock.checkpoint(false)).whenComplete((expired, error) ->
                     plugin.onServer(() -> {
                         if (error != null) plugin.getLogger().log(Level.WARNING, "Run checkpoint failed", error);
-                        else expired.forEach(this::remove);
+                        else for (long id : expired) {
+                            remove(id);
+                            prizes.dispatch(id, null);
+                        }
                     }));
             long now = System.nanoTime() / 1_000_000L;
             active.values().removeIf(entries -> {
@@ -148,7 +154,10 @@ public final class RunTracker implements Listener {
                         String code = run.draft().code().value();
                         messages.send(player, target == null ? "runViolation" : "runHit",
                                 Map.of("code", code, "value", target == null ? cause : target));
-                        if (update.finish() != null) messages.finish(player, code, run.id(), update.finish());
+                        if (update.finish() != null) {
+                            messages.finish(player, code, run.id(), update.finish());
+                            if (!run.rules().prizes().items().isEmpty()) prizes.dispatch(run.id(), entry.progress.player());
+                        }
                     }
                 }));
     }

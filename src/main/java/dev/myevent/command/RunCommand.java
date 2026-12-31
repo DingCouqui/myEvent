@@ -31,8 +31,9 @@ import java.util.function.Consumer;
 import java.util.logging.Level;
 
 public final class RunCommand implements Listener {
-    static final List<String> MANAGE = List.of("publish", "rule", "share", "invite", "launch", "close", "pause", "resume", "cancel", "end");
-    static final List<String> PLAY = List.of("join", "start", "status", "result");
+    static final List<String> MANAGE = List.of("publish", "rule", "share", "invite", "launch", "close", "pause", "resume", "cancel", "end",
+            "deposit", "stock", "withdraw");
+    static final List<String> PLAY = List.of("join", "start", "status", "result", "rank", "claim");
     private record PendingRule(EventCode code, String ticket, long until, RunRepository.Preview preview) {}
     private record Preview(EventCode code, long run, long until) {}
 
@@ -40,11 +41,13 @@ public final class RunCommand implements Listener {
     private final DraftWorker worker;
     private final Messages messages;
     private final RunTracker tracker;
+    private final PrizeCommand prizes;
     private final Map<UUID, PendingRule> pendingRules = new HashMap<>();
     private final Map<UUID, Preview> previews = new HashMap<>();
     private final Map<UUID, Long> queries = new HashMap<>();
 
-    public RunCommand(MyEventPlugin plugin, DraftWorker worker, Messages messages, RunTracker tracker) {
+    public RunCommand(MyEventPlugin plugin, DraftWorker worker, Messages messages, RunTracker tracker, PrizeCommand prizes) {
+        this.prizes = prizes;
         this.plugin = plugin;
         this.worker = worker;
         this.messages = messages;
@@ -85,6 +88,7 @@ public final class RunCommand implements Listener {
             var lang = messages.forSender(player);
             messages.send(player, "basicPreview", Map.of("code", code.value(), "version", "" + context.version(),
                     "size", "" + context.layout().size(), "goal", describeGoal(player, preview.rules().goal()),
+                    "prizes", prizes.describe(player, preview.rules().prizes()),
                     "shape", context.shape().name(), "mode", context.mode().name()));
             String confirm = "/myevent publish " + code.value() + " rule " + ticket;
             player.sendMessage(Component.text(Messages.render(lang, "basicConfirm", Map.of("command", confirm)))
@@ -93,6 +97,10 @@ public final class RunCommand implements Listener {
     }
 
     void execute(Player player, String action, String[] args) {
+        if (PrizeCommand.ACTIONS.contains(action)) {
+            prizes.execute(player, action, args);
+            return;
+        }
         UUID id = player.getUniqueId();
         if (args.length < 2) {
             messages.send(player, usage(action));
@@ -135,7 +143,8 @@ public final class RunCommand implements Listener {
                     return;
                 }
                 previews.remove(id);
-                submit(player, repo -> repo.players.join(id, code, preview.run), run ->
+                String name = player.getName();
+                submit(player, repo -> repo.players.join(id, code, preview.run, name), run ->
                         messages.send(player, "joined", Map.of("code", code.value(), "id", "" + run.id())));
             } else if (action.equals("result") && args.length == 3) {
                 long runId = Long.parseLong(args[2]);
@@ -187,6 +196,9 @@ public final class RunCommand implements Listener {
                 submit(player, repo -> repo.change(id, code, action, online), change -> {
                     if (!action.equals("close")) tracker.remove(change.run().id());
                     change.resumed().forEach(tracker::activate);
+                    if ((action.equals("end") || action.equals("cancel")) && !change.run().rules().prizes().items().isEmpty()) {
+                        prizes.dispatch(change.run().id(), null);
+                    }
                     if (player.isOnline()) {
                         if (action.equals("close")) messages.send(player, "registrationClosed");
                         else describe(player, change.run());
@@ -225,6 +237,7 @@ public final class RunCommand implements Listener {
         fields.put("policy", lang.getProperty(rules.strict() ? "strictPolicy" : "normalPolicy"));
         fields.put("capacity", "" + rules.capacity());
         fields.put("goal", describeGoal(player, rules.goal()));
+        fields.put("prizes", prizes.describe(player, rules.prizes()));
         messages.send(player, "runInfo", fields);
     }
 

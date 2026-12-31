@@ -83,7 +83,7 @@ class MyEventCommandTest {
         player.setLocale(Locale.US);
         assertTrue(run(player, "copy ABCDEF").contains("permission"));
         assertTrue(run(player, "rename 000000 " + "a".repeat(41)).contains("1–40"));
-        assertEquals(List.of("close", "cancel"), plugin.getCommand("myevent").tabComplete(player, "myevent", new String[]{"c"}));
+        assertEquals(List.of("close", "cancel", "claim"), plugin.getCommand("myevent").tabComplete(player, "myevent", new String[]{"c"}));
         player.setLocale(Locale.FRANCE);
         assertTrue(run(player, "help").contains("草稿"));
     }
@@ -340,6 +340,31 @@ class MyEventCommandTest {
         permission.setPermission("myevent.manage", true);
         assertTrue(run(host, second).contains("PUBLISHED"));
         assertTrue(run(host, second).contains("expired"));
+    }
+
+    @Test
+    void prizePermissionsAreIndependentAndReviewIsConsoleOnly() throws Exception {
+        var player = server.addPlayer("Runner");
+        player.setLocale(Locale.US);
+        String list = "Database starting";
+        for (int i = 0; i < 100 && list.startsWith("Database starting"); i++) {
+            list = run(player, "list");
+            Thread.sleep(10);
+        }
+        player.addAttachment(plugin, "myevent.join", false);
+        assertTrue(run(player, "rank ABCDEF 1").contains("permission"));
+        assertTrue(run(player, "claim").contains("No pending"));
+        player.addAttachment(plugin, "myevent.claim", false);
+        assertTrue(run(player, "claim").contains("permission"));
+        assertTrue(run(player, "deposit ABCDEF diamond 1").contains("matching plain items"));
+        for (String invalid : List.of("finish air:1", "finish diamond:0", "places diamond:1,",
+                "capacity 1 places diamond:2,diamond:1", "finish diamond:1 finish diamond:2")) {
+            assertTrue(run(player, "publish ABCDEF set 1 " + invalid).startsWith("/myevent publish"), invalid);
+        }
+        player.addAttachment(plugin, "myevent.manage", false);
+        assertTrue(run(player, "stock ABCDEF").contains("permission"));
+        player.setOp(true);
+        assertTrue(run(player, "review 1 done confirmed").contains("permission"));
     }
 
     @Test

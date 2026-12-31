@@ -113,6 +113,9 @@ public final class DraftRepository {
         try (var update = db.prepareStatement("""
                 UPDATE events SET deleted_at=? WHERE code=? AND owner_uuid=?
                   AND state='DRAFT' AND deleted_at IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM prize_stock WHERE event_id=events.id AND amount>0)
+                  AND NOT EXISTS (SELECT 1 FROM prize_ops WHERE event_id=events.id AND grant_id IS NULL
+                                  AND state IN ('INTENT','REVIEW'))
                   AND NOT EXISTS (SELECT 1 FROM runs WHERE event_id=events.id
                                   AND state IN ('PUBLISHED','RUNNING','PAUSED'))
                 """)) {

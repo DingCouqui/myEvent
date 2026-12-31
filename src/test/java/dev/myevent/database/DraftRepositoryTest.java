@@ -127,6 +127,7 @@ class DraftRepositoryTest extends DatabaseFixture {
         Path file = dir.resolve("migrate.db");
         try (var db = Database.open(file, 500); var sql = db.createStatement()) {
             new DraftRepository(db, 5, () -> code).create(host, "Before");
+            removePrizeSchema(sql);
             for (String table : List.of("finishes", "run_conditions", "assignments", "participants", "invitations", "run_targets",
                     "run_history", "runs", "checkpoints")) sql.executeUpdate("DROP TABLE " + table);
             sql.executeUpdate("PRAGMA user_version = 1");
@@ -162,7 +163,7 @@ class DraftRepositoryTest extends DatabaseFixture {
             }
             try (var row = sql.executeQuery("PRAGMA user_version")) {
                 assertTrue(row.next());
-                assertEquals(4, row.getInt(1));
+                assertEquals(5, row.getInt(1));
             }
         }
     }
