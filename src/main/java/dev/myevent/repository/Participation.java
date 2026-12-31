@@ -107,16 +107,27 @@ public final class Participation {
         });
     }
 
+    private record Assigned(long slot, String target) {}
+
+    private RunRepository.InvalidRun invalidAssignment(Run run) {
+        return new RunRepository.InvalidRun(run.id(), new IllegalArgumentException("Invalid frozen assignment"));
+    }
+
     private Progress progress(Run run, UUID player, Member member) throws SQLException {
         var reached = new HashSet<String>();
         var ids = store.query("""
-                SELECT target,reached_ms FROM assignments WHERE run_id=? AND player=? ORDER BY slot
+                SELECT target,reached_ms,slot FROM assignments WHERE run_id=? AND player=? ORDER BY slot
                 """, row -> {
             String target = row.getString(1);
             if (row.getObject(2) != null) reached.add(target);
-            return target;
+            return new Assigned(row.getLong(3), target);
         }, run.id(), player);
-        return new Progress(run, player, member.started, new Assignment<>(run.rules().layout(), ids),
+        if (ids.size() != run.rules().layout().size()) throw invalidAssignment(run);
+        for (int i = 0; i < ids.size(); i++) {
+            if (ids.get(i).slot() != i + 1) throw invalidAssignment(run);
+        }
+        return new Progress(run, player, member.started, new Assignment<>(run.rules().layout(),
+                ids.stream().map(Assigned::target).toList()),
                 Set.copyOf(reached), member.violation, member.finish);
     }
 
@@ -129,7 +140,7 @@ public final class Participation {
                 .filter(point -> progress.assignment().positionOf(point.name()).isPresent())
                 .filter(point -> !progress.completed().contains(point.name())).toList();
         if (points.size() + progress.completed().size() != progress.assignment().ids().size()) {
-            throw new SQLException("Assignment refers to missing checkpoints");
+            throw invalidAssignment(progress.run());
         }
         return new Active(progress, new RegionIndex(points));
     }
@@ -139,7 +150,11 @@ public final class Participation {
         for (Run run : runs.running(player)) {
             var member = member(run.id(), player);
             if (member.finish == null && !run.expired() && !run.timedOut(member.started)) {
-                result.add(active(progress(run, player, member)));
+                try {
+                    result.add(active(progress(run, player, member)));
+                } catch (RunRepository.InvalidRun invalid) {
+                    System.getLogger("myEvent").log(System.Logger.Level.ERROR, invalid.getMessage(), invalid);
+                }
             }
         }
         return List.copyOf(result);
@@ -182,10 +197,12 @@ public final class Participation {
             }
             int changed;
             if (target != null) {
+                var position = source.assignment().positionOf(target);
+                if (position.isEmpty()) return Update.IGNORED;
                 changed = store.update("""
                         UPDATE assignments SET reached_ms=?
-                        WHERE run_id=? AND player=? AND target=? AND reached_ms IS NULL
-                        """, run.elapsed(), run.id(), source.player(), target);
+                        WHERE run_id=? AND player=? AND target=? AND slot=? AND reached_ms IS NULL
+                        """, run.elapsed(), run.id(), source.player(), target, position.getAsInt());
             } else {
                 if (!run.rules().strict()) return Update.IGNORED;
                 changed = store.update("""

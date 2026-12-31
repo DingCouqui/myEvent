@@ -3,12 +3,13 @@ package dev.myevent.database;
 import dev.myevent.config.Settings;
 import dev.myevent.domain.*;
 import dev.myevent.domain.Run.*;
+import dev.myevent.domain.basic.Diagnostic;
+import dev.myevent.domain.basic.Source;
 import dev.myevent.domain.collection.Layout;
 import dev.myevent.repository.DraftRepository;
 import dev.myevent.repository.RunRepository;
 import dev.myevent.repository.RunRepository.Rejected;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -20,8 +21,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class RunRepositoryTest {
-    @TempDir Path dir;
+class RunRepositoryTest extends DatabaseFixture {
     private final UUID host = UUID.randomUUID(), a = UUID.randomUUID(), b = UUID.randomUUID();
     private final AtomicLong tick = new AtomicLong(1000);
     private final EventCode code = new EventCode("0K7M2Q");
@@ -390,6 +390,131 @@ class RunRepositoryTest {
             assertEquals(Goal.NONE, status.run().rules().goal());
             assertEquals(6, status.progress().completed().size());
             assertNull(status.progress().finish());
+        }
+    }
+
+    private static final String BASIC = "PROGRAM Trail:DIM V AS SET:ON ENTER Sites:ADD TARGET TO V:";
+    private static final String COUNT = BASIC + "IF COUNT(V)>=3 THEN:COMPLETE:END IF:END ON:END";
+
+    @Test
+    void previewCannotDrawWriteOrOutliveTheDraftVersion() throws Exception {
+        try (var db = Database.open(file(), 500); var sql = db.createStatement()) {
+            open(db);
+            var repo = new RunRepository(db, drafts, 1, 100, () -> {
+                throw new AssertionError("Unexpected random draw during preview");
+            }, tick::get);
+            var options = rules(Mode.STANDARD);
+            var preview = repo.preview(host, code, options, Source.line(COUNT));
+            assertEquals(preview, repo.preview(host, code, options, Source.line(COUNT)));
+            assertEquals(RulePlan.v1(new Goal.Count(3)), preview.rules().plan());
+            assertEquals("basicThreshold", assertThrows(Diagnostic.Failure.class, () ->
+                    repo.preview(host, code, options, Source.line(COUNT.replace("3", "4")))).diagnostic().code());
+            assertThrows(Diagnostic.Failure.class, () -> repo.preview(host, code, options, Source.line(COUNT + ":PAY")));
+            assertThrows(DraftRepository.MissingDraft.class, () -> repo.confirm(b, "Guest", code, preview));
+            var tampered = new RunRepository.Preview(preview.context(), preview.rules(), Source.line(BASIC + "END ON:END"));
+            assertEquals("basicStale", assertThrows(Rejected.class,
+                    () -> repo.confirm(host, "Host", code, tampered)).getMessage());
+            drafts.rename(host, code, "Changed");
+            assertEquals("basicStale", assertThrows(Rejected.class,
+                    () -> repo.confirm(host, "Host", code, preview)).getMessage());
+            try (var rows = sql.executeQuery("SELECT count(*) FROM runs")) {
+                assertTrue(rows.next());
+                assertEquals(0, rows.getInt(1));
+            }
+        }
+    }
+
+    @Test
+    void compiledBookRestoresFromV4WithoutSourceOrReroll() throws Exception {
+        List<String> order;
+        long runId;
+        Progress original;
+        try (var db = Database.open(file(), 500)) {
+            var repo = open(db);
+            Source source = Source.book(List.of(BASIC + "IF ALL(V,SLOTS(2,1)) OR ALL(V,",
+                    "SLOTS(1,3)) THEN:COMPLETE:END IF:END ON:END"));
+            var preview = repo.preview(host, code, rules(Mode.STANDARD), source);
+            var run = repo.confirm(host, "Owner", code, preview);
+            runId = run.id();
+            assertEquals(preview.rules().plan(), run.rules().plan());
+            repo.players.join(a, code, runId);
+            repo.change(host, code, "launch");
+            original = repo.players.start(a, code).progress();
+            order = original.assignment().ids();
+            for (int i : List.of(1, 2)) assertNull(repo.players.record(original, order.get(i), null).finish());
+            repo.clock.checkpoint(true);
+        }
+        try (var db = Database.open(file(), 500); var sql = db.createStatement()) {
+            var repo = open(db);
+            repo.clock.recover();
+            var restored = repo.players.restore(a).getFirst().progress();
+            assertEquals(original.run().rules().plan(), restored.run().rules().plan());
+            assertEquals(order, restored.assignment().ids());
+            assertFalse(repo.players.record(original, order.getFirst(), null).saved());
+            assertEquals(2, repo.players.status(a, code).progress().completed().size());
+            var finish = repo.players.record(restored, order.getFirst(), null).finish();
+            assertEquals("1,2", finish.matchedGroups());
+            assertEquals(finish, repo.players.result(a, code, runId));
+            assertFalse(repo.players.record(restored, order.getFirst(), null).saved());
+            try (var rows = sql.executeQuery("PRAGMA user_version")) {
+                assertTrue(rows.next());
+                assertEquals(4, rows.getInt(1));
+            }
+        }
+    }
+
+    @Test
+    void v4CompatibilityPreservesAllGoalKindsAndFirstFinishFacts() throws Exception {
+        for (var goal : List.of(Goal.NONE, new Goal.Count(3), PositionGroups.expand(null, "1,2+1,3"))) {
+            Progress before;
+            try (var db = Database.open(file(), 500)) {
+                var repo = open(db);
+                var run = repo.publish(host, "Host", code, goalRules(goal));
+                repo.players.join(a, code, run.id());
+                repo.change(host, code, "launch");
+                before = repo.players.start(a, code).progress();
+                for (int i : List.of(2, 3)) repo.players.record(before, before.assignment().targetAt(i), null);
+                repo.clock.checkpoint(true);
+            }
+            try (var db = Database.open(file(), 500)) {
+                var repo = open(db);
+                repo.clock.recover();
+                var p = repo.players.restore(a).getFirst().progress();
+                assertEquals(RulePlan.v1(goal), p.run().rules().plan());
+                assertEquals(before.assignment().ids(), p.assignment().ids());
+                tick.addAndGet(2000);
+                var finish = repo.players.record(p, p.assignment().targetAt(1), null).finish();
+                if (goal instanceof Goal.None) {
+                    assertNull(finish);
+                } else {
+                    assertEquals(2000, finish.elapsed());
+                    assertEquals(goal instanceof Goal.Count ? "" : "1,2", finish.matchedGroups());
+                    assertEquals(1, finish.sequence());
+                }
+                repo.change(host, code, "end");
+            }
+        }
+    }
+
+    @Test
+    void damagedV4DataCannotDegradeToProgressOnlyOrScore() throws Exception {
+        try (var db = Database.open(file(), 500); var sql = db.createStatement()) {
+            var repo = open(db);
+            var run = repo.publish(host, "Host", code, goalRules(new Goal.Count(2)));
+            repo.players.join(a, code, run.id());
+            repo.change(host, code, "launch");
+            var p = repo.players.start(a, code).progress();
+            for (String update : List.of("threshold=4294967297", "threshold=NULL,position_groups='1,6'",
+                    "position_groups='1,2+2,1'", "position_groups='1,2+'")) {
+                sql.executeUpdate("UPDATE run_conditions SET " + update);
+                assertThrows(RunRepository.InvalidRun.class, () -> repo.players.status(a, code));
+                assertThrows(RunRepository.InvalidRun.class, () -> repo.players.record(p, p.assignment().targetAt(1), null));
+            }
+            sql.executeUpdate("UPDATE run_conditions SET threshold=2,position_groups=NULL");
+            assertTrue(repo.players.status(a, code).progress().completed().isEmpty());
+            sql.executeUpdate("UPDATE assignments SET slot=99 WHERE slot=1");
+            assertThrows(RunRepository.InvalidRun.class, () -> repo.players.status(a, code));
+            assertFalse(repo.players.record(p, p.assignment().targetAt(1), null).saved());
         }
     }
 

@@ -2,9 +2,9 @@
 
 让普通玩家在 Minecraft Paper 单服里用通用组件自己办活动。目标是从空白活动搭出「任选三处打卡」或随机 5×5 Bingo，玩法名称不参与程序判定。
 
-**当前版本 0.1.0-SNAPSHOT · M4 完赛条件。** 主持人可以按打卡数量或位置组合设置完赛条件。每场每人只记录首次达标的用时，重启保留成绩。排名和发奖留待后续版本。无需 Vault 或 myVoucher。
+**当前版本 0.1.0-SNAPSHOT · M4.2 myBASIC v1。** 主持人可以按打卡数量或位置组合设置完赛条件。每场每人只记录首次达标的用时，重启保留成绩。排名和发奖留待后续版本。无需 Vault 或 myVoucher。
 
-已确定采用 [myBASIC](docs/MYBASIC.md) 描述活动规则。当前仅完成语言和内部模型设计，编译器与书本编辑入口见[开发计划](docs/TASKS.md)。
+可用原发布命令或 [myBASIC v1](docs/MYBASIC.md) 描述活动规则，二者沿用 V4 数据。源码仅供本次预览和确认发布，书与笔编辑及源码保存见[开发计划](docs/TASKS.md)。
 
 ## 在测试服试用
 
@@ -103,6 +103,21 @@
 阈值和位置不得超过实际分配数量。位置组不得为空、组内不得重复位置、各组不能完全相同。每条规则最多 64 组，累计最多引用 1024 个位置。打卡顺序不限，重复打卡不计数。
 
 首次达标后个人用时和进度锁定，其他玩家可以继续比赛。一次命中多组时只产生一条成绩，列出所有命中组的编号。当前场次用 `/myevent status 0K7M2Q` 查看进度。场次结束或复办后，用 `/myevent result 0K7M2Q 6` 查看自己的第 6 场成绩，编号和场次 ID 请换成实际值。此命令使用 `myevent.join` 权限。
+
+## M4.2 用 myBASIC v1 预览和发布
+
+主持人使用 `myevent.manage` 权限输入 `/myevent rule <编号> [发布参数] <line|book> <源码>`。可选参数与 `publish` 相同，但不再填写 `set` 或 `pattern`。先选择布局，再输入源码。以下命令各占一行，编号请换成自己的活动编号。
+
+```text
+/myevent rule 0K7M2Q line PROGRAM Trail:DIM V AS SET:ON ENTER Sites:ADD TARGET TO V:IF COUNT(V)>=3 THEN:COMPLETE:END IF:END ON:END
+/myevent rule 0K7M2Q list 8 book PROGRAM Trail:DIM V AS SET:ON ENTER Sites:ADD TARGET TO|V:IF ALL(V,SLOTS(1,2,5)) OR ALL(V,SLOTS(1,3,6)) THEN:COMPLETE:END IF:END ON:END
+```
+
+第一条等价于 `publish 0K7M2Q set 3`。第二条等价于 `publish 0K7M2Q list 8 pattern 1,2,5+1,3,6`。BOOK 命令用 `|` 模拟翻页，页边界相当于一个空格。两种示例都用冒号分句。省略从 `IF` 到 `END IF` 的整个部分即可只记录进度。客户端命令长度可能小于编译器上限。
+
+1. 预览会列出草稿版本、分配数量、筛选与抽取模式、达标条件。预览不会抽取真实分配或写入场次。错误会标出页、行、列和语句号，均从 1 开始。
+2. 确认无误后，在 60 秒内点击提示或输入提示中的 `/myevent publish <编号> rule <确认码>`。只保留本人最近一次成功预览，退出或重启后须重新预览。修改草稿后，旧确认无法发布。
+3. 发布后照常使用 `share`、`join`、`launch`、`start` 等命令。在数据库中只保存展开后的条件。当前不保存源码，建议另存原文以便下次修改。
 
 ## 配置与数据
 

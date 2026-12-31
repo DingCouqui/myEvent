@@ -2,6 +2,7 @@ package dev.myevent.command;
 
 import dev.myevent.domain.Goal;
 import dev.myevent.domain.PositionGroups;
+import dev.myevent.domain.RulePlan;
 import dev.myevent.domain.Run.Mode;
 import dev.myevent.domain.Run.Rules;
 import dev.myevent.domain.Run.Shape;
@@ -61,6 +62,6 @@ final class PublishOptions {
                 default -> throw new IllegalArgumentException();
             }
         }
-        return new Rules(layout, mode, shape, strict, invite, late, capacity, duration, personal, goal);
+        return new Rules(layout, mode, shape, strict, invite, late, capacity, duration, personal, RulePlan.v1(goal));
     }
 }

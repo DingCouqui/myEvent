@@ -7,11 +7,8 @@ import dev.myevent.domain.Position;
 import dev.myevent.domain.Region;
 import dev.myevent.domain.EventCode;
 import dev.myevent.repository.DraftRepository;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -23,29 +20,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class DraftRepositoryTest {
-    @TempDir(cleanup = org.junit.jupiter.api.io.CleanupMode.NEVER) Path dir;
+class DraftRepositoryTest extends DatabaseFixture {
     private final UUID host = UUID.randomUUID();
     private final UUID other = UUID.randomUUID();
     private final EventCode code = new EventCode("0K7M2Q");
-
-    // Windows may briefly retain SQLite sidecars. Retry the root directory too.
-    @AfterEach
-    void removeDatabaseFiles() throws Exception {
-        for (int attempt = 0; attempt < 20; attempt++) {
-            try {
-                List<Path> entries;
-                try (var paths = Files.walk(dir)) {
-                    entries = paths.sorted(java.util.Comparator.reverseOrder()).toList();
-                }
-                for (var file : entries) Files.deleteIfExists(file);
-                return;
-            } catch (java.io.IOException error) {
-                if (attempt == 19) throw error;
-                Thread.sleep(50);
-            }
-        }
-    }
 
     @Test
     void interruptedMigrationDoesNotLeavePartialTablesOrAdvanceSchema() throws Exception {

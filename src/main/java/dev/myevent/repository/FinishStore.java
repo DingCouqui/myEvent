@@ -3,6 +3,7 @@ package dev.myevent.repository;
 import dev.myevent.domain.EventCode;
 import dev.myevent.domain.Goal;
 import dev.myevent.domain.PositionGroups;
+import dev.myevent.domain.RulePlan;
 import dev.myevent.domain.Run;
 import dev.myevent.domain.Run.Finish;
 import dev.myevent.domain.collection.Layout;
@@ -21,8 +22,8 @@ final class FinishStore {
         this.store = store;
     }
 
-    void saveGoal(long run, Goal goal) throws SQLException {
-        switch (goal) {
+    void savePlan(long run, RulePlan plan) throws SQLException {
+        switch (plan.goal()) {
             case Goal.None ignored -> {}
             case Goal.Count count -> store.update("INSERT INTO run_conditions(run_id,threshold) VALUES(?,?)",
                     run, count.minimum());
@@ -31,21 +32,32 @@ final class FinishStore {
         }
     }
 
-    static Goal readGoal(ResultSet row, Layout layout) throws SQLException {
-        if (row.getObject("condition_id") == null) return Goal.NONE;
-        Goal goal = row.getObject("threshold") != null ? new Goal.Count(row.getInt("threshold"))
-                : PositionGroups.decode(row.getString("position_groups"));
-        goal.validate(layout);
-        return goal;
+    static RulePlan readPlan(ResultSet row, Layout layout) throws SQLException {
+        // V4 stores only canonical Goal data. Never reinterpret it as source.
+        Goal goal = Goal.NONE;
+        if (row.getObject("condition_id") != null) {
+            String groups = row.getString("position_groups");
+            if (row.getObject("threshold") != null && groups == null) {
+                goal = new Goal.Count(Math.toIntExact(row.getLong("threshold")));
+            } else if (row.getObject("threshold") == null && groups != null
+                    && groups.length() <= 11 * Goal.Pattern.MAX_SLOTS) {
+                var pattern = PositionGroups.decode(groups);
+                if (!groups.equals(PositionGroups.encode(pattern))) throw new IllegalArgumentException("Invalid V4 slots");
+                goal = pattern;
+            } else {
+                throw new IllegalArgumentException("Invalid V4 condition");
+            }
+        }
+        return RulePlan.v1(goal).checked(layout);
     }
 
     Finish evaluate(Run run, UUID player, long started, String target) throws SQLException {
-        Goal goal = run.rules().goal();
-        if (goal instanceof Goal.None) return null;
+        RulePlan plan = run.rules().plan();
+        if (plan.outcome() == RulePlan.Outcome.PROGRESS_ONLY) return null;
         var slots = store.query("""
                 SELECT slot FROM assignments WHERE run_id=? AND player=? AND reached_ms IS NOT NULL
                 """, row -> row.getInt(1), run.id(), player);
-        var match = goal.evaluate(Set.copyOf(slots));
+        var match = plan.evaluate(Set.copyOf(slots));
         if (!match.satisfied()) return null;
 
         long sequence = store.count("SELECT COALESCE(MAX(sequence),0)+1 FROM finishes WHERE run_id=?", run.id());

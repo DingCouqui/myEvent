@@ -1,0 +1,18 @@
+package dev.myevent.domain.basic;
+
+import dev.myevent.domain.Run;
+import dev.myevent.domain.collection.Layout;
+
+import java.util.Objects;
+import java.util.UUID;
+
+/** The layout is resolved after filtering, but before any draw. */
+public record RuleContext(UUID event, int version, Layout layout, Run.Mode mode, Run.Shape shape) {
+    public RuleContext {
+        Objects.requireNonNull(event);
+        Objects.requireNonNull(layout);
+        Objects.requireNonNull(mode);
+        Objects.requireNonNull(shape);
+        if (version < 1) throw new IllegalArgumentException("Invalid draft version");
+    }
+}

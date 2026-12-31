@@ -305,6 +305,44 @@ class MyEventCommandTest {
     }
 
     @Test
+    void basicPreviewChecksOwnershipVersionAndPermissionAndLocalizesErrors() throws Exception {
+        var host = server.addPlayer("RuleHost");
+        var other = server.addPlayer("Guest");
+        host.setLocale(Locale.US);
+        other.setLocale(Locale.US);
+        String created = "Database starting";
+        for (int i = 0; i < 100 && created.startsWith("Database starting"); i++) {
+            created = run(host, "create Preview");
+            Thread.sleep(10);
+        }
+        String code = created.substring(1, 7);
+        run(host, "point tool");
+        select(host, 0, Action.LEFT_CLICK_BLOCK);
+        run(host, "point sphere " + code + " 1 Hidden");
+        String source = "PROGRAM A:DIM V AS SET:ON ENTER Sites:ADD TARGET TO|V:"
+                + "IF COUNT(V)>=1 THEN:COMPLETE:END IF:END ON:END";
+        String command = "rule " + code + " book " + source;
+        assertTrue(run(other, command).contains("No matching"));
+        String invalid = command.replace("|V:", "|Other:");
+        assertTrue(run(host, invalid).contains("page 2, line 1, column 1, statement 4"));
+        host.setLocale(Locale.SIMPLIFIED_CHINESE);
+        assertTrue(run(host, invalid).contains("第 2 页第 1 行第 1 列"));
+        host.setLocale(Locale.US);
+        assertTrue(run(host, command).contains("Reach at least 1"));
+        String first = awaitMessage(host, "confirm").split("/myevent ")[1];
+        assertTrue(run(other, first).contains("expired"));
+        assertTrue(run(host, "rename " + code + " Revised").contains("v3"));
+        assertTrue(run(host, first).contains("expired"));
+        assertTrue(run(host, command).contains("Draft v3"));
+        String second = awaitMessage(host, "confirm").split("/myevent ")[1];
+        var permission = host.addAttachment(plugin, "myevent.manage", false);
+        assertTrue(run(host, second).contains("permission"));
+        permission.setPermission("myevent.manage", true);
+        assertTrue(run(host, second).contains("PUBLISHED"));
+        assertTrue(run(host, second).contains("expired"));
+    }
+
+    @Test
     void invalidConfigIsRejected() {
         YamlConfiguration config = new YamlConfiguration();
         config.setDefaults(plugin.getConfig());

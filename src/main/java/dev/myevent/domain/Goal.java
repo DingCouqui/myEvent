@@ -3,9 +3,11 @@ package dev.myevent.domain;
 import dev.myevent.domain.collection.Layout;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 
 /** Each assigned slot represents one distinct target. Groups are numbered in declaration order. */
 public sealed interface Goal {
@@ -53,7 +55,7 @@ public sealed interface Goal {
             for (var group : groups) {
                 if (group.isEmpty() || group.size() > remaining) throw new IllegalArgumentException("Group size");
                 remaining -= group.size();
-                var slots = Set.copyOf(group);
+                var slots = Collections.unmodifiableSortedSet(new TreeSet<>(group));
                 if (slots.stream().anyMatch(i -> i < 1) || !seen.add(slots)) {
                     throw new IllegalArgumentException("Invalid slot or duplicate group");
                 }

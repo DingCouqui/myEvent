@@ -2,6 +2,7 @@ package dev.myevent.i18n;
 
 import dev.myevent.config.Settings;
 import dev.myevent.domain.Run;
+import dev.myevent.domain.basic.Diagnostic;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
@@ -54,6 +55,13 @@ public final class Messages {
 
     public void send(CommandSender sender, String key, Map<String, String> args) {
         sender.sendMessage(net.kyori.adventure.text.Component.text(render(forSender(sender), key, args)));
+    }
+
+    public void diagnostic(Player player, Diagnostic diagnostic) {
+        var at = diagnostic.span().start();
+        send(player, "basicDiagnostic", Map.of("page", "" + at.page(), "line", "" + at.line(),
+                "column", "" + at.column(), "statement", "" + at.statement(),
+                "reason", render(forSender(player), diagnostic.code(), diagnostic.arguments())));
     }
 
     public void finish(Player player, String code, long runId, Run.Finish finish) {

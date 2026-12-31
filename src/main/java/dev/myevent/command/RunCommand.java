@@ -6,6 +6,8 @@ import dev.myevent.domain.EventCode;
 import dev.myevent.domain.Goal;
 import dev.myevent.domain.PositionGroups;
 import dev.myevent.domain.Run;
+import dev.myevent.domain.basic.Diagnostic;
+import dev.myevent.domain.basic.Source;
 import dev.myevent.i18n.Messages;
 import dev.myevent.listener.RunTracker;
 import dev.myevent.repository.DraftRepository;
@@ -18,6 +20,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerQuitEvent;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,14 +31,16 @@ import java.util.function.Consumer;
 import java.util.logging.Level;
 
 public final class RunCommand implements Listener {
-    static final List<String> MANAGE = List.of("publish", "share", "invite", "launch", "close", "pause", "resume", "cancel", "end");
+    static final List<String> MANAGE = List.of("publish", "rule", "share", "invite", "launch", "close", "pause", "resume", "cancel", "end");
     static final List<String> PLAY = List.of("join", "start", "status", "result");
+    private record PendingRule(EventCode code, String ticket, long until, RunRepository.Preview preview) {}
     private record Preview(EventCode code, long run, long until) {}
 
     private final MyEventPlugin plugin;
     private final DraftWorker worker;
     private final Messages messages;
     private final RunTracker tracker;
+    private final Map<UUID, PendingRule> pendingRules = new HashMap<>();
     private final Map<UUID, Preview> previews = new HashMap<>();
     private final Map<UUID, Long> queries = new HashMap<>();
 
@@ -50,12 +55,47 @@ public final class RunCommand implements Listener {
     public void quit(PlayerQuitEvent event) {
         previews.remove(event.getPlayer().getUniqueId());
         queries.remove(event.getPlayer().getUniqueId());
+        pendingRules.remove(event.getPlayer().getUniqueId());
+    }
+
+    private static String usage(String action) {
+        return switch (action) {
+            case "rule" -> "basicUsage";
+            case "publish" -> "publishUsage";
+            default -> "runUsage";
+        };
+    }
+
+    private void previewRule(Player player, EventCode code, String[] args) {
+        int separator = 2;
+        while (separator < args.length && !args[separator].equalsIgnoreCase("line")
+                && !args[separator].equalsIgnoreCase("book")) separator++;
+        if (separator + 1 >= args.length) throw new IllegalArgumentException();
+        var options = PublishOptions.parse(Arrays.copyOf(args, separator));
+        if (!(options.goal() instanceof Goal.None)) throw new IllegalArgumentException();
+        String text = String.join(" ", Arrays.copyOfRange(args, separator + 1, args.length));
+        Source source = args[separator].equalsIgnoreCase("line") ? Source.line(text)
+                : Source.book(Arrays.asList(text.split("[|]", -1)));
+        UUID owner = player.getUniqueId();
+        submit(player, repo -> repo.preview(owner, code, options, source), preview -> {
+            if (!player.isOnline() || !player.hasPermission("myevent.manage")) return;
+            String ticket = UUID.randomUUID().toString();
+            pendingRules.put(owner, new PendingRule(code, ticket, System.nanoTime() + 60_000_000_000L, preview));
+            var context = preview.context();
+            var lang = messages.forSender(player);
+            messages.send(player, "basicPreview", Map.of("code", code.value(), "version", "" + context.version(),
+                    "size", "" + context.layout().size(), "goal", describeGoal(player, preview.rules().goal()),
+                    "shape", context.shape().name(), "mode", context.mode().name()));
+            String confirm = "/myevent publish " + code.value() + " rule " + ticket;
+            player.sendMessage(Component.text(Messages.render(lang, "basicConfirm", Map.of("command", confirm)))
+                    .clickEvent(ClickEvent.runCommand(confirm)));
+        });
     }
 
     void execute(Player player, String action, String[] args) {
         UUID id = player.getUniqueId();
         if (args.length < 2) {
-            messages.send(player, action.equals("publish") ? "publishUsage" : "runUsage");
+            messages.send(player, usage(action));
             return;
         }
         EventCode code;
@@ -66,7 +106,19 @@ public final class RunCommand implements Listener {
             return;
         }
         try {
-            if (action.equals("publish")) {
+            if (action.equals("rule")) {
+                previewRule(player, code, args);
+            } else if (action.equals("publish") && args.length == 4 && args[2].equalsIgnoreCase("rule")) {
+                var pending = pendingRules.get(id);
+                if (pending == null || !pending.code.equals(code) || !pending.ticket.equals(args[3])
+                        || System.nanoTime() - pending.until >= 0) {
+                    messages.send(player, "basicStale");
+                    return;
+                }
+                pendingRules.remove(id);
+                String host = player.getName();
+                submit(player, repo -> repo.confirm(id, host, code, pending.preview), run -> describe(player, run));
+            } else if (action.equals("publish")) {
                 var rules = PublishOptions.parse(args);
                 String host = player.getName();
                 submit(player, repo -> repo.publish(id, host, code, rules), run -> describe(player, run));
@@ -142,8 +194,18 @@ public final class RunCommand implements Listener {
                 });
             }
         } catch (IllegalArgumentException invalid) {
-            messages.send(player, action.equals("publish") ? "publishUsage" : "runUsage");
+            messages.send(player, usage(action));
         }
+    }
+
+    private String describeGoal(Player player, Goal goal) {
+        var lang = messages.forSender(player);
+        return switch (goal) {
+            case Goal.None ignored -> lang.getProperty("progressOnly");
+            case Goal.Count count -> Messages.render(lang, "countGoal", Map.of("count", "" + count.minimum()));
+            case Goal.Pattern pattern -> Messages.render(lang, "patternGoal",
+                    Map.of("groups", PositionGroups.encode(pattern).replace("+", " / ")));
+        };
     }
 
     private void describe(Player player, Run run) {
@@ -151,12 +213,6 @@ public final class RunCommand implements Listener {
         var rules = run.rules();
         var lang = messages.forSender(player);
         String limit = rules.duration() == 0 ? "∞" : "" + (rules.duration() - run.elapsed() + 999) / 1000;
-        String goal = switch (rules.goal()) {
-            case Goal.None ignored -> lang.getProperty("progressOnly");
-            case Goal.Count count -> Messages.render(lang, "countGoal", Map.of("count", "" + count.minimum()));
-            case Goal.Pattern pattern -> Messages.render(lang, "patternGoal",
-                    Map.of("groups", PositionGroups.encode(pattern).replace("+", " / ")));
-        };
         var fields = new HashMap<String, String>();
         fields.put("code", run.draft().code().value());
         fields.put("name", run.draft().name());
@@ -168,7 +224,7 @@ public final class RunCommand implements Listener {
         fields.put("personal", rules.personal() == 0 ? "∞" : "" + rules.personal() / 1000);
         fields.put("policy", lang.getProperty(rules.strict() ? "strictPolicy" : "normalPolicy"));
         fields.put("capacity", "" + rules.capacity());
-        fields.put("goal", goal);
+        fields.put("goal", describeGoal(player, rules.goal()));
         messages.send(player, "runInfo", fields);
     }
 
@@ -198,8 +254,15 @@ public final class RunCommand implements Listener {
                 success.accept(value);
                 return;
             }
+            if (error instanceof Diagnostic.Failure failure) {
+                if (player.isOnline()) messages.diagnostic(player, failure.diagnostic());
+                return;
+            }
             String key;
-            if (error instanceof RunRepository.Rejected) key = error.getMessage();
+            if (error instanceof RunRepository.InvalidRun) {
+                plugin.getLogger().log(Level.SEVERE, error.getMessage(), error);
+                key = "basicCorrupt";
+            } else if (error instanceof RunRepository.Rejected) key = error.getMessage();
             else if (error instanceof DraftRepository.MissingDraft) key = "missing";
             else if (error instanceof DraftWorker.Busy) key = "busy";
             else {
