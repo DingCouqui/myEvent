@@ -20,6 +20,8 @@
 | 命令 | 行为 | 权限（默认开放） |
 | --- | --- | --- |
 | `/myevent help` | 查看语法，控制台也可用 | `myevent.view` |
+| `/myevent select [编号]` | 选择或切换当前活动，省略编号查看当前选择 | `myevent.view` |
+| `/myevent unselect` | 取消当前选择 | `myevent.view` |
 | `/myevent create [名称]` | 新建空白草稿，名称可省略 | `myevent.create` |
 | `/myevent list` | 列出自己的草稿与最新版本 | `myevent.view` |
 | `/myevent info 0K7M2Q` | 按编号查询自己的草稿 | `myevent.view` |
@@ -28,6 +30,24 @@
 | `/myevent delete 0K7M2Q confirm` | 删除自己的草稿并永久保留已用编号 | `myevent.edit` |
 
 名称限 1–40 个纯文本字符。输入编号时忽略大小写，允许分隔连字符及 O/0、I/L/1 混用。知道编号不能查看其他玩家的草稿。有当前场次的活动须先取消或结束该场，才能删除草稿。
+
+### 连续操作同一活动
+
+输入 `/myevent select 0K7M2Q`，收到选中提示后，下文命令中的活动编号就可以省略。例如主持人可以依次输入以下命令。
+
+```text
+/myevent select 0K7M2Q
+/myevent info
+/myevent point list
+/myevent edit
+/myevent unselect
+```
+
+玩家选择可见场次后，可用 `/myevent join` 预览、`/myevent join confirm` 确认报名、`/myevent start` 开始和 `/myevent status` 查进度。场次号、版本号、数量和确认词仍按原语法填写。显式指定另一编号只影响当次命令。`claim`、`point tool` 和 `point stop` 等不带活动编号的命令不变。
+
+可以选择自己的草稿、可见的当前场次对应的活动或参加过的活动。选择只在本次在线期间生效，切换失败或删除选中的草稿后会清空。每条命令仍检查权限和归属。
+
+若参数可能与编号混淆，可用 `.` 代表已选编号。例如 `/myevent rename . Center Gate` 或 `/myevent rank . 123456 2`。发布等命令中的 `sphere`、`strict`、`invite`、`shared`、`finish`、`places` 小写时优先作为选项，同名编号请按系统显示的大写形式输入。
 
 ## M6 从空白创建活动
 

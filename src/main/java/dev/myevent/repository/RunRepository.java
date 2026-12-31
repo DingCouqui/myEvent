@@ -202,6 +202,20 @@ public final class RunRepository {
     public record Listing(EventCode code, long id, String name, State state, int epoch, boolean joined,
                           boolean owner, boolean invited, boolean late, int participants) {}
 
+    public boolean canSelect(UUID viewer, EventCode code) throws SQLException {
+        return store.count("""
+                SELECT count(*) FROM events e WHERE e.code=? AND (
+                    (e.owner_uuid=? AND e.deleted_at IS NULL) OR EXISTS (
+                        SELECT 1 FROM runs r WHERE r.event_id=e.id AND (
+                            (r.state IN ('PUBLISHED','RUNNING','PAUSED') AND (r.private=0 OR EXISTS (
+                                SELECT 1 FROM invitations WHERE run_id=r.id AND player=?)))
+                            OR EXISTS (SELECT 1 FROM participants WHERE run_id=r.id AND player=?)
+                        )
+                    )
+                )
+                """, code.value(), viewer, viewer, viewer) > 0;
+    }
+
     public List<Listing> browse(UUID viewer, EventCode own, int page) throws SQLException {
         if (page < 0) throw new Rejected("runState");
         return store.query("""

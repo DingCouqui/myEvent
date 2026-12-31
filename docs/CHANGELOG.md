@@ -2,6 +2,7 @@
 
 ## 0.1.0-SNAPSHOT · M6
 
+- 新增 `/myevent select [编号]` 和 `/myevent unselect`。选中后可省略活动编号，显式编号只覆盖当次操作。下线清空选择，不新增持久化数据。
 - 选区工具从木棍改为主手铁锭（`iron_ingot`），命令和左右键操作不变。
 
 - 新增 [myBASIC 主持人入门](MYBASIC_TUTORIAL.md)，含首次试玩、跨页输入、模拟打卡、位置组合和排错。

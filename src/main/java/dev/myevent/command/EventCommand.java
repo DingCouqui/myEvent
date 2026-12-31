@@ -12,8 +12,12 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.command.TabExecutor;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerQuitEvent;
 
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -24,8 +28,10 @@ import java.util.logging.Level;
 
 import static dev.myevent.i18n.Messages.render;
 
-public final class EventCommand implements TabExecutor {
-    private static final List<String> ACTIONS = List.of("edit", "book", "source", "browse", "help", "create", "list", "info", "copy", "rename", "delete", "point");
+public final class EventCommand implements TabExecutor, Listener {
+    private final Map<UUID, EventCode> selected = new HashMap<>();
+    private final Map<UUID, EventCode> pending = new HashMap<>();
+    private static final List<String> ACTIONS = List.of("select", "unselect", "edit", "book", "source", "browse", "help", "create", "list", "info", "copy", "rename", "delete", "point");
     private final MyEventPlugin plugin;
     private final DraftWorker worker;
     private final Messages messages;
@@ -70,7 +76,65 @@ public final class EventCommand implements TabExecutor {
             send(sender, lang, "help");
         } else if (!(sender instanceof Player player)) {
             send(sender, lang, "player");
-        } else if (List.of("edit", "book", "source", "browse").contains(action)) {
+        } else if (action.equals("select") || action.equals("unselect")) {
+            select(player, action, args, lang);
+        } else {
+            dispatch(player, action, EventArguments.expand(action, args, selected.get(player.getUniqueId())), lang);
+        }
+        return true;
+    }
+
+    @EventHandler
+    public void quit(PlayerQuitEvent event) {
+        UUID id = event.getPlayer().getUniqueId();
+        pending.remove(id);
+        selected.remove(id);
+    }
+
+    private void select(Player player, String action, String[] args, Properties lang) {
+        UUID id = player.getUniqueId();
+        if (action.equals("unselect") && args.length == 1) {
+            pending.remove(id);
+            selected.remove(id);
+            send(player, lang, "eventCleared");
+        } else if (action.equals("select") && args.length == 1) {
+            EventCode current = selected.get(id);
+            if (current == null) send(player, lang, "eventNone");
+            else send(player, lang, "eventSelected", Map.of("code", current.value()));
+        } else if (action.equals("select") && args.length == 2) {
+            // Never silently use the previous target during or after a failed switch.
+            pending.remove(id);
+            selected.remove(id);
+            EventCode code;
+            try {
+                code = EventCode.parse(args[1]);
+            } catch (IllegalArgumentException invalid) {
+                send(player, lang, "invalidCode");
+                return;
+            }
+            pending.put(id, code);
+            worker.submitRun(repo -> repo.canSelect(id, code)).whenComplete((visible, error) -> plugin.onServer(() -> {
+                // Identity distinguishes repeated requests even for the same code.
+                if (pending.get(id) != code) return;
+                pending.remove(id);
+                if (!player.isOnline()) return;
+                if (error != null) {
+                    if (!(error instanceof DraftWorker.Busy)) plugin.getLogger().log(Level.SEVERE, "Selection failed", error);
+                    send(player, lang, error instanceof DraftWorker.Busy ? "busy" : "error");
+                } else if (!visible) {
+                    send(player, lang, "eventUnavailable");
+                } else {
+                    selected.put(id, code);
+                    send(player, lang, "eventSelected", Map.of("code", code.value()));
+                }
+            }));
+        } else {
+            send(player, lang, "eventUsage");
+        }
+    }
+
+    private void dispatch(Player player, String action, String[] args, Properties lang) {
+        if (List.of("edit", "book", "source", "browse").contains(action)) {
             editor.command(player, action, args);
         } else if (action.equals("point")) {
             points.execute(player, args);
@@ -79,7 +143,6 @@ public final class EventCommand implements TabExecutor {
         } else {
             execute(player, action, args, lang);
         }
-        return true;
     }
 
     private void execute(Player player, String action, String[] args, Properties lang) {
@@ -132,6 +195,8 @@ public final class EventCommand implements TabExecutor {
                 send(player, lang, error instanceof MissingDraft ? "missing"
                         : error instanceof DraftWorker.Busy ? "busy" : "error");
             } else if (action.equals("delete")) {
+                selected.remove(owner, code);
+                pending.remove(owner, code);
                 send(player, lang, "deleted", Map.of("code", code.value()));
             } else if (drafts.isEmpty()) {
                 send(player, lang, action.equals("list") ? "empty" : "limit");

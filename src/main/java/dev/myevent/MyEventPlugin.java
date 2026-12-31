@@ -44,7 +44,9 @@ public class MyEventPlugin extends JavaPlugin {
             getServer().getPluginManager().registerEvents(runs, this);
             editor = new Editor(this, worker, messages, runs, prizes, tool, settings.maxPoints());
             getServer().getPluginManager().registerEvents(editor, this);
-            command.setExecutor(new EventCommand(this, worker, messages, points, runs, prizes, editor));
+            var events = new EventCommand(this, worker, messages, points, runs, prizes, editor);
+            getServer().getPluginManager().registerEvents(events, this);
+            command.setExecutor(events);
             worker.ready().whenComplete((ignored, error) -> onServer(() -> {
                 if (error != null) {
                     disable(error);

@@ -16,6 +16,7 @@ import org.bukkit.block.BlockFace;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
@@ -71,6 +72,44 @@ class MyEventCommandTest {
         assertTrue(run(player, "delete " + code).startsWith("myEvent drafts"));
         assertTrue(run(player, "delete " + code + " confirm").startsWith("Deleted"));
         assertTrue(run(player, "info " + code).startsWith("No matching"));
+    }
+
+    @Test
+    void eventSelectionIsScopedAndExplicitCodesOverrideOnlyOneCommand() throws Exception {
+        var host = server.addPlayer("Host");
+        var other = server.addPlayer("Guest");
+        host.setLocale(Locale.US);
+        other.setLocale(Locale.US);
+        String first = "Database starting";
+        for (int i = 0; i < 100 && first.startsWith("Database starting"); i++) {
+            first = run(host, "create First");
+            Thread.sleep(10);
+        }
+        String code = first.substring(1, 7);
+        String second = run(host, "create Second");
+        String otherCode = second.substring(1, 7);
+        assertTrue(run(host, "select " + code.toLowerCase(Locale.ROOT)).contains(code));
+        assertTrue(run(host, "select").contains(code));
+        assertTrue(run(other, "select").startsWith("No event"));
+        assertTrue(run(other, "select " + code).startsWith("Event unavailable"));
+        assertEquals(second, run(host, "info " + otherCode));
+        assertEquals(first, run(host, "info"));
+        assertTrue(run(host, "rename New Name").contains("New Name"));
+        assertTrue(run(host, "delete").startsWith("myEvent drafts"));
+        assertTrue(run(host, "unselect").contains("cleared"));
+        assertTrue(run(host, "info").startsWith("myEvent drafts"));
+        assertTrue(run(host, "select " + code).contains(code));
+        assertTrue(run(host, "select bad").contains("six"));
+        assertTrue(run(host, "select").startsWith("No event"));
+        assertTrue(run(host, "select " + otherCode).contains(otherCode));
+        assertTrue(run(host, "delete confirm").contains(otherCode));
+        assertTrue(run(host, "select").startsWith("No event"));
+        assertTrue(run(host, "select " + code).contains(code));
+        host.addAttachment(plugin, "myevent.edit", false);
+        assertTrue(run(host, "rename Blocked").contains("permission"));
+        server.getPluginManager().callEvent(new PlayerQuitEvent(host, net.kyori.adventure.text.Component.empty(),
+                PlayerQuitEvent.QuitReason.DISCONNECTED));
+        assertTrue(run(host, "select").startsWith("No event"));
     }
 
     @Test
