@@ -244,7 +244,7 @@ public final class Editor implements Listener {
                 }
                 draw();
             });
-            m.button(1, STICK, "uiSelect", "" + points.size(), () -> {
+            m.button(1, SelectionTool.TOOL, "uiSelect", "" + points.size(), () -> {
                 if (allowed(p, "edit")) tool.toggle(p);
             });
             m.control(2, SPYGLASS, "uiRadius", "" + radius, d -> {

@@ -100,8 +100,14 @@ class MyEventCommandTest {
         }
         String code = created.substring(1, 7);
         assertTrue(run(player, "point tool").startsWith("Selection on"));
-        var stick = ItemStack.of(Material.STICK);
-        var left = new PlayerInteractEvent(player, Action.LEFT_CLICK_BLOCK, stick,
+        var oldTool = new PlayerInteractEvent(player, Action.LEFT_CLICK_BLOCK, ItemStack.of(Material.STICK),
+                world.getBlockAt(0, 64, 0), BlockFace.UP, EquipmentSlot.HAND);
+        server.getPluginManager().callEvent(oldTool);
+        assertNotEquals(org.bukkit.event.Event.Result.DENY, oldTool.useInteractedBlock());
+        assertNull(player.nextComponentMessage());
+        assertTrue(run(player, "point sphere " + code + " 1 Start").contains("iron ingot"));
+        var ingot = ItemStack.of(Material.IRON_INGOT);
+        var left = new PlayerInteractEvent(player, Action.LEFT_CLICK_BLOCK, ingot,
                 world.getBlockAt(0, 64, 0), BlockFace.UP, EquipmentSlot.HAND);
         server.getPluginManager().callEvent(left);
         assertEquals(org.bukkit.event.Event.Result.DENY, left.useInteractedBlock());
@@ -176,7 +182,7 @@ class MyEventCommandTest {
     }
 
     private void select(PlayerMock player, int x, Action action) {
-        var event = new PlayerInteractEvent(player, action, ItemStack.of(Material.STICK),
+        var event = new PlayerInteractEvent(player, action, ItemStack.of(Material.IRON_INGOT),
                 player.getWorld().getBlockAt(x, 64, 0), BlockFace.UP, EquipmentSlot.HAND);
         server.getPluginManager().callEvent(event);
         assertNotNull(player.nextComponentMessage());
@@ -386,6 +392,7 @@ class MyEventCommandTest {
         assertTrue(run(owner, "book " + code).contains("unsigned"));
         assertTrue(owner.performCommand("myevent edit " + code));
         waitForIcon(owner, 19, Material.TARGET);
+        assertEquals(Material.IRON_INGOT, owner.getOpenInventory().getTopInventory().getItem(1).getType());
         clickMenu(owner, 19, org.bukkit.event.inventory.ClickType.SHIFT_LEFT);
         clickMenu(owner, 19, org.bukkit.event.inventory.ClickType.LEFT);
         server.getScheduler().performOneTick();

@@ -1,5 +1,9 @@
 # myEvent 首版测试计划
 
+## M6 后续回归 · 铁锭选区
+
+主手选区工具改为铁锭。旧阶段记录中的木棍为当时的测试物品。离线执行 clean test 和 build，69 项通过，无跳过。MockBukkit 验证菜单图标与木棍不拦截。隔离 Paper 26.4.1 build 73 服使用非 OP 玩家点击铁锭图标开启，木棍点击未产生选点，主手铁锭左击保存球形 Center，左右击保存长方体 Box，最后用 point tool 关闭并清空选区。JAR SHA-256 为 `44266CA1044B8D7D04FC3F98DF9515B07D6BECC922F33825ADC51DB480667190`。
+
 ## M0 验收记录
 
 - Gradle 9.6.1、JDK 25 下离线执行 `gradlew.bat clean test --rerun-tasks` 与 `gradlew.bat build`。12 项测试通过，无失败或跳过。主代码编译使用 Paper API 26.4.1.build.81-alpha，MockBukkit 4.134.1 的测试类路径固定为 Paper API 26.3.build.272-stable。

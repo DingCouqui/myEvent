@@ -61,7 +61,7 @@ M4.2 的规则编译器与计划适配器位于领域层，预览不调用正式
 
 ### M6 通用编辑器
 
-- [Editor](../src/main/java/dev/myevent/command/Editor.java) 只在主线程读取未签名的 WritableBookMeta、物品样本、木棍选区与菜单输入。名称和说明按纯文本显示。书本规则复制原始页列表，GUI 条件经 [EditorConfig](../src/main/java/dev/myevent/domain/EditorConfig.java) 生成 LINE 源码。两种模式使用同一个编译器与预览。模拟只在临时位置集合上求值。
+- [Editor](../src/main/java/dev/myevent/command/Editor.java) 只在主线程读取未签名的 WritableBookMeta、物品样本、铁锭选区与菜单输入。名称和说明按纯文本显示。书本规则复制原始页列表，GUI 条件经 [EditorConfig](../src/main/java/dev/myevent/domain/EditorConfig.java) 生成 LINE 源码。两种模式使用同一个编译器与预览。模拟只在临时位置集合上求值。
 - [Menu](../src/main/java/dev/myevent/command/Menu.java) 按 InventoryHolder 和玩家实例识别菜单，取消点击及拖动，仅处理预先注册的左右键槽位。下一刻复查当前窗口，每个菜单只接受一次有效操作。禁用插件前关闭所属菜单。标题、物品名称和玩家文本不参与命令分派。
 - [RunRepository](../src/main/java/dev/myevent/repository/RunRepository.java) 在预览、保存和发布前分别检查归属、活动编号和配置版本。保存事务重编译并比对输入，草稿版本与地点、组件和原文共同提交。确认发布时复核计划和预存，完成后恢复不依赖源码。GUI 场次操作复用命令的权限节点和业务队列，切换状态或换场会使旧控制按钮失效。
 - 编辑器用临时表单保存未确认输入。地点操作独立生成版本。管理名单和公共列表每页 36 项，公开查询过滤未受邀的私有活动，名单查询另验主持人。个人分配只有本人开始后才可见。
@@ -95,7 +95,7 @@ M4.2 的规则编译器与计划适配器位于领域层，预览不调用正式
 
 ### M1 实现边界
 
-- [SelectionTool](../src/main/java/dev/myevent/listener/SelectionTool.java) 只在玩家主动开启时拦截主手木棍的方块点击。每次创建地点都通过数据库线程复查草稿归属与现有区域。试跑由主持人主动开始，取代正式场次的参赛者筛选。
+- [SelectionTool](../src/main/java/dev/myevent/listener/SelectionTool.java) 只在玩家主动开启时拦截主手铁锭的方块点击。每次创建地点都通过数据库线程复查草稿归属与现有区域。试跑由主持人主动开始，取代正式场次的参赛者筛选。
 - [RegionIndex](../src/main/java/dev/myevent/domain/RegionIndex.java) 按世界和区块分桶。按 X 列切分线段并枚举该列的 Z 范围。X、Z 区块坐标差绝对值之和超过 64 时跳过整段并累计异常次数。精确几何采用闭边界。试跑内以地点名去重，跨版本重新试跑时重建索引。
 - [MovementListener](../src/main/java/dev/myevent/listener/MovementListener.java) 不对两次不相关的位置采样连线。普通移动使用事件自带的起止坐标。传送、重生、换世界后核对落点与下一段起点，陈旧起点整段忽略。传送门搜索本身不处罚，按实际传送或随后跨世界的结果判断。严格试跑仅记录首次违规，正式排名和名次奖读取已提交的首次违规。
 - 同时监听玩家、载具和生物移动。载具事件和玩家操控坐骑的事件可能重复，且骑手位置可能尚未更新。按玩家合并回调，下一刻使用实际乘客位置处理连续路径。上下车、传送、退出会丢弃旧坐骑轨迹。仅处理直接乘客，不保证同一刻内折返或第三方插件绕过标准事件的位移可被识别。

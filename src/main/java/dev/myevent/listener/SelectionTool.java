@@ -19,6 +19,8 @@ import java.util.UUID;
 
 /** Opt in per player. No special items to spawn, persist or recover. */
 public final class SelectionTool implements Listener {
+    public static final Material TOOL = Material.IRON_INGOT;
+
     private final Map<UUID, Selection> active = new HashMap<>();
     private final Messages messages;
 
@@ -41,7 +43,7 @@ public final class SelectionTool implements Listener {
         var selection = active.get(player.getUniqueId());
         var block = event.getClickedBlock();
         if (selection == null || block == null || event.getHand() != EquipmentSlot.HAND
-                || event.getMaterial() != Material.STICK || !player.hasPermission("myevent.edit")) return;
+                || event.getMaterial() != TOOL || !player.hasPermission("myevent.edit")) return;
         boolean first = event.getAction() == Action.LEFT_CLICK_BLOCK;
         if (!first && event.getAction() != Action.RIGHT_CLICK_BLOCK) return;
         event.setCancelled(true);
