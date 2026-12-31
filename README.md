@@ -2,7 +2,7 @@
 
 让普通玩家在 Minecraft Paper 单服里用通用组件自己办活动。目标是从空白活动搭出「任选三处打卡」或随机 5×5 Bingo，玩法名称不参与程序判定。
 
-**当前版本 0.1.0-SNAPSHOT · M6 通用编辑器与场次管理。** 主持人可以按打卡数量或位置组合设置完赛条件。每场每人只记录首次达标的用时，重启保留成绩。主持人可预存物品，设置完赛奖和名次奖。无需 Vault 或 myVoucher。
+**当前版本 0.1.0-SNAPSHOT · M7 已完成隔离服联测。** 主持人可以按打卡数量或位置组合设置完赛条件。每场每人只记录首次达标的用时，重启保留成绩。主持人可预存物品，设置完赛奖和名次奖。无需 Vault 或 myVoucher。
 
 可用原发布命令或 [myBASIC v1](docs/MYBASIC.md) 描述活动规则，二者共用 V4 条件与 V5 奖品记录。V6 支持用 GUI 或书与笔保存活动版本，发布后仍可查阅原文。
 
@@ -200,5 +200,6 @@ V:IF COUNT(V)>=3 THEN:COMPLETE:END IF:END ON:END
 | [架构与数据](docs/ARCHITECTURE.md) | 组件、空间索引、线程与恢复 |
 | [数据库](docs/DATABASE.md) | V1–V6 表结构、迁移、事务和恢复检查 |
 | [开发顺序](docs/TASKS.md) | M0–M7 交付与验收条件 |
+| [M7 联测报告](docs/M7.md) | 12 人打卡、集中发奖、中断恢复及性能边界 |
 | [测试计划](docs/TEST_PLAN.md) | 已验证范围与待执行用例 |
 | [术语](GLOSSARY.md) · [开发规范](AGENTS.md) · [变更记录](docs/CHANGELOG.md) | 领域语言与协作流程 |

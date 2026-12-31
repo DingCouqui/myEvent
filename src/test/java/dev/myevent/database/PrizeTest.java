@@ -9,6 +9,8 @@ import dev.myevent.repository.RunRepository;
 import dev.myevent.repository.RunRepository.Rejected;
 import dev.myevent.repository.Settlement.Entry;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -304,6 +306,56 @@ class PrizeTest extends DatabaseFixture {
             assertNotEquals(first.id(), next.id());
             assertEquals(refund, repo.prizes.get(host, refund.id()));
             assertTrue(repo.prizes.issued(next.id(), null).isEmpty());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"cancel", "end", "pause", "expire", "free"})
+    void repeatedBootsPreserveTerminalResultsAndRefunds(String scenario) throws Exception {
+        boolean free = scenario.equals("free");
+        boolean cancel = scenario.equals("cancel");
+        boolean expire = scenario.equals("expire");
+        long run;
+        try (var db = Database.open(file(), 500)) {
+            var repo = open(db);
+            if (!free) {
+                deposit(repo, "DIAMOND", 4);
+                deposit(repo, "GOLD_INGOT", 3);
+            }
+            run = repo.publish(host, "Host", code, free ? rules(2, 0) : rules(2, 1000, diamond, gold)).id();
+            if (cancel) {
+                repo.change(host, code, "cancel");
+            } else {
+                repo.change(host, code, "launch");
+                finish(repo, start(repo, run, runner), 20);
+                start(repo, run, UUID.randomUUID());
+                if (expire) {
+                    tick.set(1000);
+                    assertEquals(List.of(run), repo.clock.checkpoint(false));
+                } else {
+                    if (scenario.equals("pause")) repo.change(host, code, "pause");
+                    repo.change(host, code, "end");
+                }
+            }
+            repo.clock.checkpoint(true);
+        }
+        for (int boot = 0; boot < 2; boot++) {
+            try (var db = Database.open(file(), 500)) {
+                var repo = open(db);
+                assertEquals(0, repo.clock.recover());
+                assertThrows(Rejected.class, () -> repo.change(host, code, "end"));
+                assertTrue(repo.clock.checkpoint(false).isEmpty());
+                var board = repo.settlement.board(host, code, run, 1);
+                assertEquals(cancel ? "CANCELLED" : "COMPLETED", board.state());
+                assertEquals(cancel ? 0 : 1, board.entries().size());
+                if (!cancel) assertEquals(20, board.entries().getFirst().elapsed());
+                assertEquals(free ? 0 : 1, number(db, "SELECT count(*) FROM run_history WHERE action='SETTLED'"));
+                assertEquals(free ? 0 : cancel ? 2 : 3, number(db, "SELECT count(*) FROM prize_grants"));
+                assertEquals(free ? 0 : cancel ? 7 : 2,
+                        number(db, "SELECT coalesce(sum(remaining),0) FROM prize_grants WHERE tier=-1"));
+                assertEquals(free || cancel ? 0 : 2, repo.prizes.pending(runner, 0).size());
+                assertEquals(0, number(db, "SELECT count(*) FROM prize_ops WHERE grant_id IS NOT NULL"));
+            }
         }
     }
 
